@@ -22,6 +22,7 @@
 | v1.0.1 | **MeowHub compatibility** (D-20, FR-12). Startup no longer connects to databases. Response cap lowered to 80,000 characters, with row-aware truncation. MCP result shape defined. Graceful stop on stdin EOF. Stable tool definitions and the `ToolNameSuffix` option |
 | v1.0.2 | **MeowHub re-check** against MeowHub `9fa3740` (M4b closed, M5 in progress). Gateway behaviour unchanged. Corrected MeowHub's change classes (FR-12.1). Source `Id` character rule. `secretEnv` only for passwords (MeowHub masks vault values inside results). Server-count limit vs one server per database. Relative paths resolve against the config folder. O-5, O-6 updated; O-7 (M8 `_fields` projection) added |
 | v1.0.3 | **Rescoped for one user** (D-21 to D-24). The owner is the only user, part-time. v1.0 is delivered in milestones M1–M3, with M4 (company SQL Server through `integrated`/`ntlm`) gated on network access and a PII check. SQLite, `--demo`, the team pilot and public distribution move to M5 / later. Test databases run in Docker (Kiri). Plan points P1–P6 settled: `Id` rule in FR-1.1, SQLite file creation, FR-2.6 placement, source `Description` cap, large plans, `dbPrincipal` |
+| v1.0.4 | Spike S2 findings in FR-4.1 (SQL Server layer 2): `COMMIT`/`ROLLBACK` inside the user's SQL escape the rolled-back transaction, some `DBCC` and `CHECKPOINT` act outside it, `ApplicationIntent=ReadOnly` does nothing without an AG. Adds the `@@TRANCOUNT` escape check |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -385,7 +386,7 @@ Rules for `analyze = true`:
 | Engine | Mechanism | Caveat |
 |---|---|---|
 | PostgreSQL | `BEGIN TRANSACTION READ ONLY` per execution | Strong |
-| SQL Server | Explicit transaction that is always rolled back; optional `ApplicationIntent=ReadOnly` | Weaker: some statements can't run in a transaction, and identity/sequence increments persist. Layer 1 is the primary defense |
+| SQL Server | Explicit transaction that is always rolled back. After the user's batch, `@@TRANCOUNT` is read on the same connection: if it is 0, the user's SQL ended the transaction, so the call returns `READONLY_VIOLATION`, the connection is discarded and the audit records it **[Proposal]** | Weaker. A `COMMIT` or `ROLLBACK` inside the user's SQL ends the transaction, and what follows is saved. `DBCC FREEPROCCACHE`/`DROPCLEANBUFFERS` and `CHECKPOINT` act outside it. Identity values stay used. `ApplicationIntent=ReadOnly` does nothing without an availability group. **Layer 1 is the primary defense**: it rejects transaction control, `EXEC`/`sp_executesql` and everything off the allow-list (spike S2, `docs/spikes/s2-sqlserver-readonly.md`) |
 | SQLite | Separate connection with `Mode=ReadOnly` + `PRAGMA query_only = ON` | Strong |
 
 - **Docs must say:** read-only mode is "a guardrail, not a permission boundary". This is DBHub's wording **[Fact]**. Use a least-privilege login where it matters.

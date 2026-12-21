@@ -1,9 +1,9 @@
 # Plan: MeowQuery v1.0 (Personal)
 
-> Builds v1.0 of `product.md` (PRD v1.0.3): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
+> Builds v1.0 of `product.md` (PRD v1.0.4): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them.
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21).
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -35,9 +35,9 @@
 | # | Question | Default |
 |---|---|---|
 | D1 | Build setup | `global.json` pins `10.0.405` (`rollForward: latestFeature`), as MeowHub does. `Directory.Build.props`: net10.0, nullable, `TreatWarningsAsErrors`, deterministic. Central Package Management (`Directory.Packages.props`). `.editorconfig`. Solution in `.slnx` format, as MeowHub. |
-| D2 | MCP SDK | `ModelContextProtocol` **2.4.1** (same as MeowHub; MH-12), stdio server transport. Tools go through **custom `tools/list` and `tools/call` handlers**, not `[McpServerTool]` attributes, because names, schemas, order and annotations depend on the config (FR-2.2, FR-2.6). Confirmed in spike S1. |
+| D2 | MCP SDK | `ModelContextProtocol` **2.4.1** (same as MeowHub; MH-12). Tools go through **custom `tools/list` and `tools/call` handlers**, not `[McpServerTool]` attributes, because names, schemas, order and annotations depend on the config (FR-2.2, FR-2.6). **Confirmed by S1.** stdin goes through `WithStreamServerTransport` with an end-of-input wrapper, because the SDK's stdio transport doesn't stop a running call when stdin closes (S1). |
 | D3 | CLI parsing | `System.CommandLine` 2.x (MIT). |
-| D4 | Logging | `Microsoft.Extensions.Logging` console provider with `LogToStandardErrorThreshold = Trace`, so every level goes to stderr. Single-line format, no scopes, no colours. |
+| D4 | Logging | `Microsoft.Extensions.Logging` console provider with `LogToStandardErrorThreshold = Trace`, so every level goes to stderr. Single-line format, no scopes, no colours. The `ModelContextProtocol` category is held at `Warning` whatever `--log-level` says, since the SDK writes whole messages (SQL, results) at `Trace` (S1, MH-11). |
 | D5 | JSON | `System.Text.Json` with source generation. Results are written row by row with `Utf8JsonWriter`, so the 80,000-character cap is checked before the next row is written (FR-4.4). |
 | D6 | Tests | xUnit v3. Testcontainers on Kiri: `mcr.microsoft.com/mssql/server:2022-latest`, `postgres:13` (the minimum) and `postgres:17` (the latest). One container per engine per test run (a shared fixture), one database per test class, so the run stays fast. An env var (`MEOWQUERY_TEST_MSSQL`, `MEOWQUERY_TEST_PG`) can point at an existing server instead. |
 | D7 | Token gate | `Microsoft.ML.Tokenizers` with the `cl100k_base` data package (MIT), in a test that counts the `tools/list` JSON for one source. G2 names cl100k_base. |
@@ -49,7 +49,7 @@
 
 | # | Question | Needed by |
 |---|---|---|
-| Q1 | **M4 gate:** when can the laptop reach the company SQL Server with an AD account (VPN, office network)? And which database there is confirmed to hold no real PII? | When M4 starts |
+| Q1 | **M4 gate:** when can the laptop reach the company SQL Server with an AD account (VPN, office network)? And which database there is confirmed to hold no real PII? Not urgent (owner, 2026-12-21). | When M4 starts |
 | Q2 | **First real use after M1:** which dev databases of your own will MeowQuery point at through MeowHub (engine, auth, roughly how large)? This is M1's "done when", so it is worth knowing early. | M1.5 |
 
 ## Not in this plan
@@ -81,17 +81,24 @@
 
 Each spike writes `docs/spikes/<name>.md`: what was tried, what happened, the decision.
 
-- [ ] **S1 MCP SDK 2.4.1 server.**
+- [x] **S1 MCP SDK 2.4.1 server.**
   - Custom `ListToolsHandler` and `CallToolHandler` with a config-built tool list: names, order, `inputSchema` and annotations come out exactly as built (FR-2.6).
   - `notifications/cancelled` reaches the handler's `CancellationToken`.
   - stdin EOF: how the host sees it, and the time to exit with code 0 after flushing a file (FR-6, < 1 s). Ctrl+C and SIGTERM take the same path.
   - Negotiated protocol with an SDK 2.4.1 client (`2026-07-28`) and with a `2025-11-25` client.
   - Time from process start to the `initialize` answer: JIT, and ReadyToRun as an installed tool (≤ 1 s, §8).
   - Nothing but JSON-RPC on stdout, also when the host fails to start.
-- [ ] **S2 SQL Server read-only layer 2** (container). Which statements fail inside `BEGIN TRAN … ROLLBACK` (`CREATE DATABASE`, `BACKUP`, `ALTER DATABASE`, full-text DDL…), with which errors. What persists after the rollback (identity, sequences). Whether `ApplicationIntent=ReadOnly` changes anything without an availability group. Feeds the SQL Server corpus (R-1).
+- [x] **S2 SQL Server read-only layer 2** (container). Which statements fail inside `BEGIN TRAN … ROLLBACK` (`CREATE DATABASE`, `BACKUP`, `ALTER DATABASE`, full-text DDL…), with which errors. What persists after the rollback (identity, sequences). Whether `ApplicationIntent=ReadOnly` changes anything without an availability group. Feeds the SQL Server corpus (R-1).
+
+Done (2026-12-21), details in `docs/spikes/s1-mcp-sdk.md` and `docs/spikes/s2-sqlserver-readonly.md`. Spike code in `spikes/`.
+- **S1:** custom handlers list tools exactly as built, byte-identical across starts. `notifications/cancelled` reaches the call's token. A `2025-11-25` client is answered with that version, and an SDK 2.4.1 client gets `2026-07-28`. stdout stays pure; a config error writes nothing there. Start to `initialize` answer: ~310 ms JIT, ~220–250 ms ReadyToRun.
+  - **Found:** with `WithStdioServerTransport`, closing stdin during a call neither cancels the call nor ends the process, so MeowHub would kill it after 2 s (FR-6 fails). Fixed in the spike with an end-of-input wrapper on stdin, a stop token linked into every call, and `StopApplication()`: the process exits by itself with code 0 in ~38 ms, the call cancelled and the journal flushed. Ctrl+C and SIGTERM were not run (checked by hand in M1.1).
+- **S2:** a `COMMIT` or `ROLLBACK` inside the user's SQL escapes layer 2 and what follows is saved. `DBCC FREEPROCCACHE`/`DROPCLEANBUFFERS` and `CHECKPOINT` act outside the transaction. `CREATE/ALTER DATABASE`, `BACKUP`, `RECONFIGURE` and `KILL` refuse to run in a transaction. `ApplicationIntent=ReadOnly` does nothing without an AG. Identity values stay used. Written into PRD v1.0.4 (FR-4.1), with an `@@TRANCOUNT` check after each batch.
+- **Also found:** `Microsoft.Data.SqlClient` 7.0.1 brings `System.Security.Cryptography.Pkcs` 9.0.13, which has known vulnerabilities (GHSA-846f-f764-76mx high, GHSA-2fmv-rv2c-59x7 moderate). M1.1 pins a patched version through Central Package Management (transitive pinning).
 
 ### M1.1: Skeleton, config, CLI, MCP over stdio
 
+- [ ] Pin `System.Security.Cryptography.Pkcs` to a patched version (S2) and keep `dotnet list package --vulnerable --include-transitive` clean in CI.
 - [ ] Layout of PRD §9.1: `src/MeowQuery.Cli`, `MeowQuery.Core`, `MeowQuery.Connectors.SqlServer`, `MeowQuery.Connectors.PostgreSql` (SQLite's project comes with M5). `tests/MeowQuery.Core.Tests`, `MeowQuery.Integration.Tests`, `MeowQuery.Corpus`, `MeowQuery.Protocol.Tests` (process-level tests through an SDK client). D1 build files. `LICENSE` (MIT). `README.md` stub. `.gitignore`. CI workflow (D9), green on the empty solution.
 - [ ] **Config model** (FR-5): `Defaults`, `Sources[]`, `Tools[]`, `ToolNameSuffix`, `MaxResponseChars`, `Masking`, `Audit`.
   - JSON file through `IConfiguration`, `MEOWQUERY__Section__Key` env vars, CLI flags on top (FR-5.2).
@@ -104,7 +111,7 @@ Each spike writes `docs/spikes/<name>.md`: what was tried, what happened, the de
 - [ ] **Logging** (D4) to stderr. A config error exits non-zero with the reasons on stderr and nothing on stdout.
 - [ ] **`ToolRegistry`** (FR-2.1, FR-2.2, FR-2.6, §7): 3 default tools per source, or only the source's `Tools[]` entries. Naming by `ToolNameSuffix`. Fixed order: sources in config order, then `execute_sql`, `search_objects`, `explain_sql`. Annotations from `ReadOnly` (MH-9). `analyze` only on writable `explain_sql`. Descriptions with no tunable values; source `Description` cut at 200 characters.
 - [ ] **MCP host** (D2): stdio transport, the custom handlers, a dispatcher that answers `INTERNAL_ERROR` ("not built yet") for tools that aren't built. One text block per result, `isError` on failure (FR-9.1).
-- [ ] **Graceful stop** (FR-6): stdin EOF, Ctrl+C and SIGTERM cancel in-flight work, flush the audit (a no-op until M3.2), close connections, exit 0 within 1 s.
+- [ ] **Graceful stop** (FR-6), as S1 found it must be done: stdin through an end-of-input wrapper given to `WithStreamServerTransport`; at end of input an app-wide stop token is cancelled and `StopApplication()` is called; every call's token is linked to the stop token; `ApplicationStopping` also cancels it (Ctrl+C, SIGTERM); `HostOptions.ShutdownTimeout` 1 s. The call handler catches cancellation and returns a result, so no stack trace reaches stderr. In-flight work is cancelled, the audit flushed (a no-op until M3.2), connections closed, exit 0 within 1 s. Ctrl+C checked by hand from a terminal.
 - Tests:
   - Config: interpolation, precedence, each validation error, the `Id` rule, DSN parsing per engine, conflicts, redaction (no password in any message).
   - Registry: names for 1 and 2 sources under `auto`, `always`, `never`. The same config gives a byte-identical `tools/list` across two starts.
@@ -116,7 +123,7 @@ Each spike writes `docs/spikes/<name>.md`: what was tried, what happened, the de
 No database in this slice: everything is unit-tested, so M1.3 and M1.4 only add the engines.
 
 - [ ] **Lexer and splitter** (D8, FR-2.3): T-SQL and PostgreSQL rules. `;` splitting that respects strings, identifiers, comments and `$tag$`. A line holding only `GO` (any case) in T-SQL gives `VALIDATION_ERROR` and nothing runs.
-- [ ] **Classifier, layer 1** (FR-4.1): the allow-list per statement; data-modifying CTEs; `SELECT … INTO`; `EXEC`/`CALL` except allow-listed system procedures; session `SET`; `COPY … FROM`. `BEGIN`/`COMMIT`/`ROLLBACK` only on writable tools (FR-2.3).
+- [ ] **Classifier, layer 1** (FR-4.1): the allow-list per statement; data-modifying CTEs; `SELECT … INTO`; `EXEC`/`CALL` except allow-listed system procedures; session `SET`; `COPY … FROM`. Transaction control (`BEGIN`/`COMMIT`/`ROLLBACK`/`SAVE TRAN`, `SET IMPLICIT_TRANSACTIONS`) only on writable tools (FR-2.3). On SQL Server this is the only barrier against `COMMIT`-based escapes (S2).
 - [ ] **`ResultFormatter`** (FR-4.4, FR-9.1): envelope; compact rows under one `columns`; duplicate names get `_1`, `_2`; cells over 4,000 characters shortened with the marker; binary as `<binary:N bytes>`; stop before the row that would pass `MaxResponseChars` (`truncated_reason: "size"`); `"max_rows"` from the probe. Always valid JSON. Dates in ISO 8601; decimals as strings when a JSON number would lose precision; GUIDs as strings. Driven by a `DbDataReader` so tests can use a fake one.
 - [ ] **Errors** (FR-9.2): one mapping from failures to codes; `INTERNAL_ERROR` keeps details on stderr only.
 - Tests: lexer and splitter per dialect; classifier cases (the start of the corpus); formatter caps (400 rows × 50 columns stays under 80,000 characters with `"size"` and valid JSON; the 1,000-row probe; the cell marker; duplicate names).
@@ -125,10 +132,10 @@ No database in this slice: everything is unit-tested, so M1.3 and M1.4 only add 
 
 - [ ] Connector on `Microsoft.Data.SqlClient`: `sql` auth; `encrypt`, `trustServerCertificate`, `instanceName`, `applicationIntent` from the DSN; `MaxPoolSize`. Connections open on first use. A failure gives `SOURCE_UNAVAILABLE` with the source id, reason and redacted DSN, and the next call tries again (FR-1.4). Engine version check on first connect (2016+, A-5).
 - [ ] **`execute_sql`**: statements in order; the `MaxRows + 1` probe, then cancel (FR-4.2); `QueryTimeout` through `CommandTimeout` and the token (FR-4.3); on `TIMEOUT` the command is cancelled and the connection discarded; MCP cancellation reaches `DbCommand.Cancel()` (FR-6). `PRINT` and info messages go into `messages`.
-- [ ] **Layer 2**: an explicit transaction that is always rolled back, with S2's findings (FR-4.1).
+- [ ] **Layer 2**: an explicit transaction that is always rolled back. After the batch, `@@TRANCOUNT` on the same connection: 0 means the user's SQL ended the transaction, so `READONLY_VIOLATION`, the connection discarded, recorded (FR-4.1, S2).
 - [ ] **`search_objects`** (FR-2.4): `sys.*` catalogs, `MS_Description`, `sys.dm_db_partition_stats`; every `object_type` and `detail_level`; `pattern` (LIKE, case-insensitive), `schema`, `table`, `limit` ≤ 1000.
 - [ ] `--validate` opens each SQL Server source.
-- [ ] **Corpus**: data-driven cases (`sql`, engine, expected `blocked` / `allowed`), ≥ 200 for SQL Server, run against the container (FR-4 AC).
+- [ ] **Corpus**: data-driven cases (`sql`, engine, expected `blocked` / `allowed`), ≥ 200 for SQL Server, run against the container (FR-4 AC). It includes every escape S2 found (`COMMIT`/`ROLLBACK` then DML, `EXEC('…')`, `sp_executesql`, `DBCC`, `CHECKPOINT`, `SHUTDOWN`) with case, comment and Unicode variants.
 - Tests: FR-2.3, FR-2.4 and FR-4 AC on SQL Server; `GO` rejection; `SOURCE_UNAVAILABLE` with the container stopped, then success after it starts; a wrong password gives `SOURCE_UNAVAILABLE` and no password anywhere (logs grep); cancelling a long query (`WAITFOR DELAY`) ends it on the server (`sys.dm_exec_requests`).
 
 ### M1.4: PostgreSQL
