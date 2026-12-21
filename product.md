@@ -21,6 +21,7 @@
 | **v1.0** | **Final.** Scope cut to fit 1 dev / 1–2 months. Release split into v1.0 Pilot and v1.1 Governance. HTTP + auth removed (local stdio only). NTLM is Windows-only |
 | v1.0.1 | **MeowHub compatibility** (D-20, FR-12). Startup no longer connects to databases. Response cap lowered to 80,000 characters, with row-aware truncation. MCP result shape defined. Graceful stop on stdin EOF. Stable tool definitions and the `ToolNameSuffix` option |
 | v1.0.2 | **MeowHub re-check** against MeowHub `9fa3740` (M4b closed, M5 in progress). Gateway behaviour unchanged. Corrected MeowHub's change classes (FR-12.1). Source `Id` character rule. `secretEnv` only for passwords (MeowHub masks vault values inside results). Server-count limit vs one server per database. Relative paths resolve against the config folder. O-5, O-6 updated; O-7 (M8 `_fields` projection) added |
+| v1.0.3 | **Rescoped for one user** (D-21 to D-24). The owner is the only user, part-time. v1.0 is delivered in milestones M1–M3, with M4 (company SQL Server through `integrated`/`ntlm`) gated on network access and a PII check. SQLite, `--demo`, the team pilot and public distribution move to M5 / later. Test databases run in Docker (Kiri). Plan points P1–P6 settled: `Id` rule in FR-1.1, SQLite file creation, FR-2.6 placement, source `Description` cap, large plans, `dbPrincipal` |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -84,15 +85,16 @@ A **token-conscious, local MCP server for SQL Server, PostgreSQL and SQLite, bui
 
 | Persona | Use case | Release |
 |---|---|---|
-| **Application developer (pilot)** **[Decision D-12]** | Ask the coding agent about dev/local DB schema and data. Generate and debug queries. Tune slow queries with plans | v1.0 |
-| **Developer on a non-domain-joined Windows machine** | Connect to SQL Server with an AD account via NTLM | v1.0 |
-| **Developer using MeowHub** | Run MeowQuery as a local server in MeowHub's MCP gateway, with its secrets kept in MeowHub's vault, so that MeowHub is the only MCP entry in Claude Code | v1.0 |
-| **Developer working with real PII data** | Same as above, against a DB containing real personal data | **v1.1 only** (strict masking required, see §5.3) |
+| **The owner, as a developer** **[Decision D-12, D-21]** | Ask the coding agent about dev/local DB schema and data. Generate and debug queries. Tune slow queries with plans | v1.0 (M1–M3) |
+| **The owner, using MeowHub** | Run MeowQuery as a local server in MeowHub's MCP gateway, with its secrets kept in MeowHub's vault, so that MeowHub is the only MCP entry in Claude Code | v1.0 (M1) |
+| **The owner, on a non-domain-joined Windows laptop** | Connect to the company's SQL Server with an AD account via NTLM | v1.0 M4, gated (D-22) |
+| **Other developers (team pilot)** | Same as the first row | Later, on demand (§13.5) |
+| **Anyone working with real PII data** | Same as above, against a DB containing real personal data | **v1.1 only** (strict masking required, see §5.3) |
 
-**Pilot facts:**
-- Pilot users are developers.
-- Pilot databases hold **fake/seed data, not real PII** **[Decision D-18]**.
-- Usage is local, with coding agents.
+**Usage facts:**
+- The only user of v1.0 is the owner, working part-time on MeowQuery (about 10–15 hours a week) next to MeowHub **[Decision D-21]**.
+- MeowQuery v1.0 is used only against databases with **fake/seed data, no real PII** **[Decision D-18, D-24]**. Some of the company's databases do hold real PII; those stay out of reach until v1.1.
+- Usage is local, with coding agents: Claude Code, directly or through MeowHub.
 
 ---
 
@@ -131,20 +133,33 @@ A **token-conscious, local MCP server for SQL Server, PostgreSQL and SQLite, bui
 
 ## 5. Scope and Release Plan
 
-### 5.1 v1.0 — Pilot (1 dev, ~6–8 weeks) **[Decision D-15]**
-| Area | In scope |
-|---|---|
-| Engines | SQL Server, PostgreSQL, SQLite |
-| Transport | stdio |
-| Tools | `execute_sql`, `search_objects`, `explain_sql` (estimated + `analyze`), all on by default |
-| Guardrails | Per-tool `ReadOnly` (two layers), `MaxRows` 400, `QueryTimeout` 40 s, `ConnectionTimeout`, response size cap |
-| SQL Server auth | `sql`, `integrated`, `ntlm` (Windows only) |
-| PostgreSQL auth | Username/password, `sslmode` |
-| Config | JSON file, `--dsn` shortcut, CLI flags, env vars, `${VAR}` interpolation, startup validation, `--validate` |
-| Masking | **Best-effort**: `pii` preset + explicit rules + `Exclude`, applied to result columns |
-| Audit | **Minimal**: JSONL file with rotation and retention, fail-open |
-| Extras | `--demo` with a bundled SQLite sample DB |
-| Distribution | .NET tool on NuGet (`dnx` / `dotnet tool install`), self-contained single-file binaries (win-x64, linux-x64, osx-arm64) **[Proposal]** |
+### 5.1 v1.0 — Personal (the owner, part-time) **[Decision D-15, D-21]**
+
+v1.0 is built in milestones, in order of value to its one user. v1.0 is released after M3. M4 waits for its gate. M5 is optional.
+
+| Milestone | Area | In scope |
+|---|---|---|
+| **M1 — Usable through MeowHub** | Engines | SQL Server, PostgreSQL |
+| | Transport | stdio |
+| | Tools | `execute_sql`, `search_objects` |
+| | Guardrails | Per-tool `ReadOnly` (two layers), `MaxRows` 400, `QueryTimeout` 40 s, `ConnectionTimeout`, response size cap |
+| | SQL Server auth | `sql` |
+| | PostgreSQL auth | Username/password, `sslmode` |
+| | Config | JSON file, `--dsn` shortcut, CLI flags, env vars, `${VAR}` interpolation, startup validation, `--validate` |
+| | MeowHub | FR-12 as far as code goes (MH-2, MH-4, MH-5, MH-7 to MH-12) |
+| **M2 — Query tuning** | Tools | `explain_sql` (estimated + `analyze`) on SQL Server and PostgreSQL |
+| **M3 — Safety, then v1.0 release** | Masking | **Best-effort**: `pii` preset + explicit rules + `Exclude`, applied to result columns |
+| | Audit | **Minimal**: JSONL file with rotation and retention, fail-open |
+| | Docs, MeowHub | README with "Use with MeowHub" (MH-1, MH-1a, MH-3, MH-6), MeowHub exit check (FR-12 AC) |
+| | Distribution | .NET tool package installed from a local feed (`dotnet tool install -g --add-source`), ReadyToRun |
+| **M4 — Company SQL Server (gated, D-22)** | SQL Server auth | `integrated`, `ntlm` (Windows only) |
+| **M5 — Optional** | Engines, extras | SQLite connector, `--demo` with a bundled SQLite sample DB |
+
+**Gate for M4:** the laptop can reach the company's SQL Server with an AD account, **and** the target database is confirmed to hold no real PII (§5.3).
+
+**Engines in the FRs:** requirements and AC that name SQLite, or say "all 3 engines", apply to SQL Server and PostgreSQL until M5 ships SQLite. `integrated` and `ntlm` requirements and AC apply from M4.
+
+**Moved out of v1.0 (later, on demand, §13.5):** a team pilot, NuGet publishing, self-contained binaries (win-x64, linux-x64, osx-arm64), SBOM, MCP registry entry, smoke tests with Cursor and VS Code, a Windows CI job.
 
 ### 5.2 v1.1 — Governance
 | Area | Items |
@@ -155,7 +170,8 @@ A **token-conscious, local MCP server for SQL Server, PostgreSQL and SQLite, bui
 | SQL Server | `GO` batch separator **[D-6]**, Entra ID authentication **[D-10]** |
 
 ### 5.3 Release gate for real PII
-MeowQuery **must not be pointed at a database with real PII until v1.1 strict masking ships**. v1.0 masking is best-effort and can be bypassed with expressions such as `UPPER(email)`.
+MeowQuery **must not be pointed at a database with real PII until v1.1 strict masking ships**. v1.0 masking is best-effort and can be bypassed with expressions such as `UPPER(email)`. Query results go into the coding agent's context.
+- Some of the company's databases hold real PII **[Fact, owner]**. Before a company database is added as a source, the owner confirms that it holds none (D-24). When in doubt, it holds some.
 - This is stated in the README and in the masking docs.
 - When masking is enabled in v1.0, MeowQuery logs a startup notice saying so.
 
@@ -170,7 +186,7 @@ Each FR has a release tag and **Acceptance Criteria (AC)**.
 
 ### FR-1 Connections and Sources — v1.0 (Entra ID: v1.1)
 
-**FR-1.1 Source definition.** Each source has a unique `Id` (letters, digits, `_`), plus one of:
+**FR-1.1 Source definition.** Each source has a unique `Id` (the rule is in FR-2.2), plus one of:
 - a `Dsn`;
 - a raw `ConnectionString` together with `Type`;
 - discrete fields: `Type`, `Host`, `Port`, `Database`, `User`, `Password`, and engine-specific fields.
@@ -195,13 +211,14 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 - **Startup never connects to a database** (FR-12, MH-2). Sources connect on first use, and `tools/list` is computed from the config alone.
 - An unreachable database, or failed authentication, is reported when a tool is called: `SOURCE_UNAVAILABLE` with the reason. The next call tries again.
 - `--validate` (FR-7) is the explicit connectivity check.
-- SQLite files are created only if at least one tool on the source is not read-only. Otherwise a missing file fails startup. This matches DBHub **[Fact]**.
+- SQLite files are created only if at least one tool on the source is not read-only, as in DBHub **[Fact]**, and only on first use, since startup does no database I/O. When every tool on the source is read-only, startup checks that the file exists and fails if it doesn't.
 
 **FR-1.5 SQL Server `integrated`.**
 - Uses `Integrated Security=true` with the identity of the current process (SSPI on Windows: Kerberos, or NTLM fallback).
-- On Linux/macOS it uses SqlClient's Kerberos support (requires `kinit`). This is documented but **not a pilot target**.
+- On Linux/macOS it uses SqlClient's Kerberos support (requires `kinit`). This is documented but **not a v1.0 target**.
+- `integrated` ships in M4 (D-22), when a domain-joined machine or the company network is available to test it.
 
-**FR-1.6 SQL Server `ntlm` (explicit domain credentials, Windows only) [Decision D-14, D-17; mechanism is a Proposal, verified by spike in week 1].**
+**FR-1.6 SQL Server `ntlm` (explicit domain credentials, Windows only) [Decision D-14, D-17, D-22; mechanism is a Proposal, verified by the M4 spike].**
 - **Purpose:** connect with an AD account from a Windows machine that is **not domain-joined** **[Decision D-19]**.
 - **Configuration:**
   - DSN: `authentication=ntlm&domain=CORP` with the user and password in the DSN.
@@ -245,12 +262,6 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
   - Use `always`, or one source per MeowQuery process (FR-12, MH-3), to keep names stable.
 - Source `Id` is at most 24 characters, so `mcp__<server>__search_objects_<id>` stays within Claude Code's 64-character limit (FR-12, MH-10).
 - Source `Id` matches `^[a-z0-9]+(?:[-_][a-z0-9]+)*$`: lower-case letters, digits, and single `_` or `-` between them. No `__`, no `.`, and no `_` or `-` at either end. Hosts rewrite other names: MeowHub replaces characters outside `[A-Za-z0-9_-]` with `_`, collapses `__` (its server/tool separator) and trims the ends **[Fact]**, so the name Claude Code sees would differ from MeowQuery's. Ids are unique without regard to case. A bad `Id` fails startup.
-
-**FR-2.6 Stable tool definitions.**
-- For the same config, `tools/list` returns the same names, descriptions, schemas and annotations, in the same order, on every start.
-- Descriptions contain **no tunable values or runtime state**: no row limits, timeouts, versions or connection status. Limits are reported in results instead (`truncated`, `truncated_reason`).
-- The same holds for text inside input schemas: `description`, `title`, `default`, `examples`. MeowHub treats a change to any of them as a description change and holds it for approval (FR-12.1).
-- A description may name the engine and the source's `Description`, which helps hosts that search tools.
 
 **FR-2.3 `execute_sql`**
 - Input: `sql` (string, required).
@@ -312,6 +323,16 @@ Rules for `analyze = true`:
 - `QueryTimeout` applies. Result rows are discarded and never returned.
 - The tool description and docs warn that rollback does not undo every side effect. Identity and sequence increments persist, and so does anything a trigger does outside the transaction.
 - The audit event records `analyze: true`.
+
+**Large plans.** A plan is returned whole up to `MaxResponseChars` (FR-4.4). The 4,000-character cell cap does not apply to `plan`. Over `MaxResponseChars`, the plan is cut and the result says `truncated: true`, `truncated_reason: "size"`:
+- PostgreSQL JSON plans are cut at a node boundary, so `plan` stays valid JSON.
+- SQL Server XML plans are cut as text, and the envelope stays valid JSON. The agent can ask for a narrower query.
+
+**FR-2.6 Stable tool definitions.**
+- For the same config, `tools/list` returns the same names, descriptions, schemas and annotations, in the same order, on every start.
+- Descriptions contain **no tunable values or runtime state**: no row limits, timeouts, versions or connection status. Limits are reported in results instead (`truncated`, `truncated_reason`).
+- The same holds for text inside input schemas: `description`, `title`, `default`, `examples`. MeowHub treats a change to any of them as a description change and holds it for approval (FR-12.1).
+- A description may name the engine and the source's `Description`, which helps hosts that search tools. The source `Description` is cut to its first 200 characters there, so a long one can't break the token budget (G2).
 
 **AC**
 - [ ] With no `Tools` entries, `tools/list` returns exactly 3 tools per source, and the definitions total ≤ 400 tokens for one source.
@@ -501,7 +522,7 @@ In this example:
 - Ctrl+C and SIGTERM take the same path.
 
 **AC**
-- [ ] Works with Claude Code, Cursor and VS Code (Copilot agent mode). Client setup snippets are in the README.
+- [ ] Works with Claude Code, directly and through MeowHub. Client setup snippets are in the README. Cursor and VS Code (Copilot agent mode) are checked when the team pilot starts (§5.1).
 - [ ] An automated test confirms that nothing but protocol messages is written to stdout, including during startup errors.
 - [ ] Closing stdin during a running 30 s query ends the process with exit code 0 in under 1 s, and the audit file holds the call.
 
@@ -532,7 +553,7 @@ In this example:
 `--demo` starts a bundled SQLite sample database with no other configuration. The sample has about 10 tables (employees, customers, orders) with **fake** PII, and `pii` masking is enabled so it can be demonstrated.
 
 **AC**
-- [ ] `dnx MeowQuery --demo` works on a clean machine with the .NET 10 SDK. `meowquery --demo` works with the self-contained binary.
+- [ ] `meowquery --demo` works with the .NET tool installed from a local feed (M5). `dnx MeowQuery --demo` and the self-contained binary are checked when they ship (§5.1).
 
 ---
 
@@ -675,6 +696,7 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
   "eventType": "tool_call",
   "correlationId": "17",
   "principal": "os:CORP\\jdoe",
+  "dbPrincipal": "sql:app_reader",
   "clientInfo": { "name": "claude-code", "version": "2.x" },
   "tool": "execute_sql_dev_sql",
   "source": "dev_sql",
@@ -692,6 +714,7 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 }
 ```
 - `principal` is the OS user running MeowQuery **[Assumption A-6]**.
+- `dbPrincipal` is the account the source connects as, with no secret: `sql:<user>`, `integrated:<OS user>`, `ntlm:<DOMAIN\user>`, `pg:<user>`, or `null` for SQLite. With `ntlm` it differs from `principal`.
 - `correlationId` is the MCP request id.
 - `clientInfo` comes from MCP `initialize`. Behind a gateway it is the gateway's client, not the end client. Under MeowHub it is always `MeowHub <version>` **[Fact]** (open item O-6).
 - `SqlText` modes:
@@ -844,18 +867,18 @@ Descriptions are kept short to meet the token budget (G2). The final wording is 
 
 | Category | Requirement |
 |---|---|
-| **Platform** | .NET 10 LTS **[D-2]**. Windows is the primary pilot platform. Linux and macOS are supported except for `ntlm` |
+| **Platform** | .NET 10 LTS **[D-2]**. Windows is the primary platform (the owner's machine). Linux and macOS are supported except for `ntlm`, and checked by the Linux CI job |
 | **License** | MIT **[D-7]**. Dependencies must be MIT-compatible, checked in CI |
-| **Distribution** | .NET tool on NuGet (`dnx MeowQuery`, `dotnet tool install -g MeowQuery`). Self-contained single-file binaries (win-x64, linux-x64, osx-arm64). MCP registry `server.json` entry **[Proposal]** |
+| **Distribution** | v1.0: a .NET tool package (`meowquery`), ReadyToRun, installed from a local feed. Later, on demand (§5.1): NuGet (`dnx MeowQuery`, `dotnet tool install -g MeowQuery`), self-contained single-file binaries (win-x64, linux-x64, osx-arm64), MCP registry `server.json` entry **[Proposal]** |
 | **Startup** | ≤ 1 s from process start to the `initialize` answer. No database I/O at startup (FR-1.4). ReadyToRun builds. Native AOT is not a v1 goal |
 | **Performance** | Tool overhead (excluding DB time) ≤ 10 ms p95 for a 1,000-row result. Rows are streamed and never materialized beyond `MaxRows + 1` |
 | **Token efficiency** | 3 default tools ≤ 400 tokens per source, enforced by a CI gate. Compact row encoding |
 | **Concurrency** | Concurrent tool calls are safe. Per-source pool limits. SQLite writes are serialized |
 | **Statelessness** | No query results are persisted. Only audit files are written to disk |
-| **Security** | No network listener. Secrets via env or user-secrets, never logged. Dependency vulnerability scanning in CI. SBOM published with each release |
+| **Security** | No network listener. Secrets via env or user-secrets, never logged. Dependency vulnerability scanning in CI. An SBOM is published with each public release, once there are public releases |
 | **Compatibility** | SQL Server 2016+ / Azure SQL; PostgreSQL 13+; SQLite 3.35+ **[A-5]**. Classification masking (v1.1) needs SQL Server 2019+ for `sys.sensitivity_classifications`, with the extended-property fallback on older versions |
 | **Maintainability** | Connector abstraction, so a new engine needs no changes to Core. ≥ 80% line coverage in Core |
-| **Docs** | README quick start, config reference, client setup (Claude Code, Cursor, VS Code), security notes (read-only and masking limits, the §5.3 release gate, NTLM caveats) |
+| **Docs** | README quick start, config reference, client setup (Claude Code directly and through MeowHub; Cursor and VS Code with the team pilot), security notes (read-only and masking limits, the §5.3 release gate, NTLM caveats) |
 
 ---
 
@@ -917,42 +940,39 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 |---|---|---|
 | Unit | Lexer and splitter per dialect, read-only classifier, `GO` detection, masking rules, preset and strategies, config validation, interpolation, formatter | xUnit |
 | Corpus | ≥ 200 read-only bypass attempts per engine against real engines. v1.1 adds ≥ 50 masking bypasses per engine | Data-driven tests |
-| Integration | All tools on SQL Server and PostgreSQL containers and SQLite. Timeouts, cancellation, truncation, `analyze` rollback | Testcontainers for .NET |
-| Windows auth | `integrated` on a domain-joined machine. `ntlm` from a non-domain-joined Windows VM against a lab-domain SQL Server | Documented manual test for v1.0 pilot; CI job later **[Proposal]** |
+| Integration | All tools on SQL Server and PostgreSQL containers (and SQLite from M5). Timeouts, cancellation, truncation, `analyze` rollback. Locally on Docker (Kiri) on the owner's machine; in CI on the Linux runner **[Decision D-23]** | Testcontainers for .NET |
+| Windows auth (M4) | `integrated` on a domain-joined machine or through the company network. `ntlm` from the owner's non-domain-joined laptop against the company SQL Server | Documented manual test; CI job later **[Proposal]** |
 | Protocol | `initialize`, `tools/list`, `tools/call` over stdio; stdout purity; graceful stop on stdin EOF; `notifications/cancelled` | MCP Inspector, SDK client |
 | MeowHub | FR-12 AC. Automated: an SDK 2.4.x client test that mimics MeowHub's host (own `Process`, stdin close then 2 s grace, 30 s call timeout, definitions identical across restarts). Manual: exit check in a MeowHub Debug build on a scratch data folder | xUnit + MeowHub |
 | Token budget | Token count of `tools/list` in CI; fails if > 400 | Script |
 | Performance | Formatter, masking and audit overhead | BenchmarkDotNet |
-| Client smoke | Claude Code, Cursor, VS Code | Release checklist |
+| Client smoke | Claude Code, directly and through MeowHub. Cursor and VS Code with the team pilot | Release checklist |
 
 ---
 
-## 11. Delivery Plan, Pilot and Acceptance
+## 11. Delivery Plan and Acceptance
 
-### 11.1 v1.0 delivery plan (1 dev) [Assumption A-8: estimate, not a commitment]
-| Week | Work | Checkpoint |
-|---|---|---|
-| 1 | **Spike:** NTLM via `LogonUser` + `RunImpersonated` with SqlClient from a non-domain-joined machine, and SQL Server read-only layer 2. Solution skeleton, config, MCP stdio, SQLite connector | Spike go / no-go |
-| 2 | `execute_sql`, lexer and read-only classifier, guardrails, `search_objects` on SQLite | |
-| 3 | SQL Server connector (`sql`, `integrated`, `ntlm`), SQL Server metadata | |
-| 4 | PostgreSQL connector and metadata | **Core done**: 3 engines × 2 core tools. If not, cut scope (§13.5) |
-| 5 | `explain_sql` estimated + `analyze` on 3 engines | |
-| 6 | Best-effort masking, JSONL audit | |
-| 7 | `--demo`, packaging (NuGet tool, binaries), docs (incl. "Use with MeowHub"), token gate, corpus run, **MeowHub exit check** (FR-12 AC) | |
-| 8 | Buffer, pilot onboarding | v1.0 release |
+### 11.1 v1.0 delivery plan (the owner, part-time, about 10–15 h a week) [Assumption A-8: estimate, not a commitment]
+| Milestone | Work | Estimate | Checkpoint |
+|---|---|---|---|
+| **M1** | Spike on the MCP SDK and SQL Server read-only layer 2. Solution skeleton, config, CLI, MCP stdio. Lexer and read-only classifier, guardrails, formatter. SQL Server (`sql`) and PostgreSQL connectors with metadata. `execute_sql` and `search_objects`. Read-only corpus for both engines. Token gate | 5–7 weeks | **Usable through MeowHub** for the owner's own dev databases. If M1 passes 8 weeks, cut per §13.5 |
+| **M2** | `explain_sql` estimated + `analyze` on SQL Server and PostgreSQL | about 2 weeks | |
+| **M3** | Best-effort masking, JSONL audit, README (incl. "Use with MeowHub"), packaging as a local .NET tool, **MeowHub exit check** (FR-12 AC) | 2–3 weeks | **v1.0 release** |
+| **M4** (gated, D-22) | NTLM spike (`LogonUser` + `RunImpersonated` with SqlClient from the non-domain-joined laptop), then `integrated` and `ntlm` | 1–2 weeks once the gate opens | Gate: network access **and** a database confirmed to hold no real PII |
+| **M5** (optional) | SQLite connector, `--demo` | about 2 weeks | |
 
-### 11.2 v1.0 release acceptance
-- [ ] All v1.0 AC pass on Windows CI. Integration tests also pass on Linux CI (excluding `ntlm`).
+### 11.2 v1.0 release acceptance (after M3)
+- [ ] All v1.0 AC in M1–M3's scope pass locally and on the Linux CI job.
 - [ ] Zero successful writes in the read-only corpus.
 - [ ] The 3 default tools are ≤ 400 tokens.
-- [ ] Verified with Claude Code, Cursor and VS Code over stdio.
+- [ ] Verified with Claude Code over stdio, directly.
 - [ ] Verified behind MeowHub's gateway (FR-12 AC), against the MeowHub version current at release.
 - [ ] Docs include the guardrail caveats and the §5.3 real-PII release gate.
 
-### 11.3 Developer pilot
-- Pilot developers use MeowQuery with their coding agent against dev, test or seed databases (no real PII).
-- Feedback areas: setup friction, `search_objects` usefulness, `explain_sql` for tuning, masking false positives, NTLM experience.
-- **Exit criteria must be agreed by the product owner before the pilot starts** (open item O-3). Candidate measures **[Proposal]**: number of active pilot developers and weeks of use; queries tuned with `explain_sql`; zero unintended-write incidents; setup time per developer.
+### 11.3 Team pilot (later, on demand)
+- Starts only if other developers want to use MeowQuery (§13.5). It then brings back what §5.1 moved out: NuGet publishing, binaries, SBOM, Cursor and VS Code checks, a Windows CI job.
+- Feedback areas then: setup friction, `search_objects` usefulness, `explain_sql` for tuning, masking false positives, NTLM experience.
+- Exit criteria are agreed before such a pilot starts (open item O-3). Candidate measures **[Proposal]**: number of active developers and weeks of use; queries tuned with `explain_sql`; zero unintended-write incidents; setup time per developer.
 
 ---
 
@@ -960,7 +980,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 
 | Release | Items |
 |---|---|
-| **v1.0 Pilot** | §5.1 |
+| **v1.0 Personal** | §5.1: M1–M3 released, M4 gated, M5 optional |
 | **v1.1 Governance** | §5.2: strict masking, DB classification, error redaction, custom tools, audit extensions, `GO` separator, Entra ID |
 | **Later (on demand)** | `health_check`, SSH tunnel, hot reload, OpenTelemetry, Docker image, NTLM on Linux/macOS, HTTP transport + auth, more engines |
 
@@ -982,15 +1002,19 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | D-9 | `explain_sql` **actual plans** (`analyze`), only on non-read-only tools, always rolled back | FR-2.5 |
 | D-10 | SQL Server **Entra ID** in **v1.1** | FR-1.2, §5.2 |
 | D-11 | PII also detected from **DB classification metadata** (v1.1) | FR-10.6 |
-| D-12 | **Pilot users are developers** | §3, §11.3 |
+| D-12 | **Users are developers**. For v1.0 that is the owner only (D-21) | §3, §11.3 |
 | D-13 | **No SQLite/database audit sink**. JSONL only | FR-11.3 |
-| D-14 | SQL Server **NTLM** with explicit domain credentials in v1.0 | FR-1.6 |
-| D-15 | Reasons to build: **Windows Integrated auth, PII masking + audit, extensibility in C#**. Release split into **v1.0 Pilot / v1.1 Governance** to fit **1 dev, ~1–2 months** | §1.1, §5 |
+| D-14 | SQL Server **NTLM** with explicit domain credentials in v1.0, in milestone M4 (D-22) | FR-1.6 |
+| D-15 | Reasons to build: **Windows Integrated auth, PII masking + audit, extensibility in C#**. Release split into **v1.0 / v1.1 Governance**. The schedule is set by D-21 | §1.1, §5 |
 | D-16 | **Local use with coding agents only: stdio, no HTTP transport or auth** | FR-6, §2.2 |
 | D-17 | NTLM is **Windows-only**. No Linux/macOS/Docker NTLM | FR-1.6 |
-| D-18 | Pilot databases contain **fake data, no real PII** | §3, §5.3 |
+| D-18 | v1.0 is used only on databases with **fake data, no real PII** | §3, §5.3 |
 | D-19 | NTLM use case: **non-domain-joined Windows developer machines** | FR-1.6 |
 | D-20 | MeowQuery must **work well behind MeowHub's MCP gateway** (`mcp-stdio`) | FR-12, FR-1.2, FR-1.4, FR-2.2, FR-2.6, FR-4.4, FR-6, FR-9.1, FR-11.2, FR-11.3 |
+| D-21 | **The owner is v1.0's only user**, working part-time (about 10–15 h a week) next to MeowHub. v1.0 is built in milestones by value (M1–M5). The team pilot and public distribution move to "later, on demand" (2026-12-21) | §3, §5.1, §8, §11 |
+| D-22 | **`integrated` and `ntlm` move to milestone M4**, gated: the company SQL Server can't be reached from the owner's laptop today, so NTLM can't be tested. M1 ships SQL Server with `sql` auth (2026-12-21) | §5.1, FR-1.5, FR-1.6, §11.1 |
+| D-23 | **Test databases run in Docker (Kiri) on the owner's machine** through Testcontainers, and on the Linux CI runner (2026-12-21) | §10 |
+| D-24 | Some of the company's databases hold real PII. **A company database is added as a source only after the owner confirms it holds none.** The databases planned for testing hold none (2026-12-21) | §3, §5.3 |
 
 ### 13.2 Assumptions
 | ID | Assumption |
@@ -1000,8 +1024,8 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | A-5 | Minimum engine versions: SQL Server 2016 / Azure SQL, PostgreSQL 13, SQLite 3.35. |
 | A-6 | The audit `principal` is the OS user running MeowQuery. |
 | A-7 | A custom lexer is enough for v1.0 read-only classification. Strict masking (v1.1) may need a real parser. |
-| A-8 | The v1.0 delivery plan (§11.1) is an estimate for 1 developer, not a commitment. |
-| A-9 | The `pii` preset pattern list (FR-10.2) is a starting point, to be refined from pilot feedback. |
+| A-8 | The v1.0 delivery plan (§11.1) is an estimate for the owner working 10–15 h a week, not a commitment. M1–M3 come to about 10–12 weeks. |
+| A-9 | The `pii` preset pattern list (FR-10.2) is a starting point, to be refined from use. |
 | A-10 | MeowHub's behaviour in FR-12.1 is as of commit `9fa3740` (2026-12-21; M4b closed, M5 in progress). The tool timeout is a per-tool setting. The 8-server limit, the 10-minute idle stop, the 2 s stop grace and the 25,000-token cap are fixed in code but may change. M8 (Omni, `_fields`) changes how Claude Code reaches MeowQuery. FR-12 is checked again against the MeowHub version current at release. |
 
 ### 13.3 Risks
@@ -1010,24 +1034,25 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | R-1 | SQL Server has no session-level read-only mode, so layer 2 is weaker | Classifier is the primary defense. Corpus tests. Docs recommend read-only logins |
 | R-2 | v1.0 best-effort masking is easy to bypass | §5.3 release gate. Startup notice. Strict mode in v1.1 |
 | R-3 | `GetColumnSchema()` base-column metadata varies by provider and query shape | Name/alias fallback. Per-engine integration tests |
-| R-4 | `ntlm` impersonation may interact badly with SqlClient pooling | Week-1 spike. Fallback: `Pooling=false` for `ntlm` sources |
+| R-4 | `ntlm` impersonation may interact badly with SqlClient pooling | M4 spike. Fallback: `Pooling=false` for `ntlm` sources |
 | R-5 | NTLM is deprecated by Microsoft and may be blocked in some domains | Docs recommend `integrated`/Kerberos. `ntlm` is opt-in |
 | R-6 | `analyze` executes real statements, and some side effects survive rollback | Non-read-only tools only. Single statement. Timeout. Audit flag. Docs warning |
-| R-7 | A 1-developer schedule has no slack for surprises | Week-4 checkpoint with pre-agreed cuts (§13.5) |
+| R-7 | A part-time, one-person schedule competes with MeowHub and has no slack | Milestones ordered by value, so each one is usable on its own. M1 checkpoint at 8 weeks with pre-agreed cuts (§13.5) |
 | R-8 | Token budget creep | CI token gate |
 | R-9 | Under MeowHub, most changes to a tool definition (name, description, annotations, schema text, a removed parameter) are held for approval or create disabled tools, which adds friction after config changes. Only a new optional parameter applies by itself | Stable definitions (FR-2.6), one source per server or `ToolNameSuffix: "always"`, docs explaining which config changes alter definitions and how MeowHub classes them (MH-3) |
-| R-11 | MeowHub masks every `secretEnv` value inside results. A short or common value silently changes query data, and can break the JSON | MH-1a README guidance (only long, random passwords in `secretEnv`) and its AC. Reported to MeowHub as a proposal (minimum length for masking in results, narrower D7 default) |
-| R-12 | MeowHub runs at most 8 stdio servers at once. With one MeowQuery per database, calls can fail with "8 local servers are busy already" | MH-3: one multi-source server when there are many databases |
 | R-10 | MeowHub's 30 s default tool timeout is shorter than MeowQuery's 40 s query timeout, so a long query ends with MeowHub's generic timeout | README setup step (60 s tool timeout). Cancellation propagated to the database (O-5) |
+| R-11 | MeowHub masks every `secretEnv` value inside results. A short or common value silently changes query data, and can break the JSON | MH-1a README guidance (only long, random passwords in `secretEnv`) and its AC. Reported to MeowHub, now in its backlog as one to fix early (2026-12-21) |
+| R-12 | MeowHub runs at most 8 stdio servers at once. With one MeowQuery per database, calls can fail with "8 local servers are busy already" | MH-3: one multi-source server when there are many databases |
+| R-13 | A company database with real PII is added by mistake, and its data goes into the agent's context | D-24: confirm before adding. `ReadOnly` on company sources. When in doubt, treat it as holding PII |
 
 ### 13.4 Open items (non-blocking for v1.0)
 | ID | Item | Needed by |
 |---|---|---|
 | O-1 | Should `analyze` be allowed for `SELECT`-only statements on read-only tools (e.g. a read replica)? Currently not allowed (D-9) | v1.1 |
 | O-2 | Which PostgreSQL label provider do teams use, if any (`anon`, `sepgsql`, none)? This sets the FR-10.6 defaults | v1.1 |
-| O-3 | Pilot exit criteria and success targets (§11.3). Owner: product owner | Before pilot start |
-| O-4 | Which engines and versions the pilot developers use first. This orders integration-test effort | Week 1 |
-| O-5 | Does MeowHub's SDK client send `notifications/cancelled` when its tool timeout fires? **Very likely yes [Inferred]:** MeowHub's stdio connector calls `CallToolAsync` with a token tied to the tool timeout, and SDK 2.4.1 has a cancellation-registration path on requests. MeowHub has no test for it. Verify with the MH test. If it doesn't, the query runs to MeowQuery's own timeout; propose the fix to MeowHub (reported 2026-12-21) | Week 7 |
+| O-3 | Team pilot exit criteria and success targets (§11.3), if a team pilot happens. Owner: product owner | Before such a pilot |
+| O-4 | ~~Which engines come first~~ **Closed (2026-12-21):** SQL Server first (the company's, through NTLM, in M4; `sql` auth on dev databases in M1), then PostgreSQL. SQLite is optional (M5) | — |
+| O-5 | Does MeowHub's SDK client send `notifications/cancelled` when its tool timeout fires? **Very likely yes [Inferred]:** MeowHub's stdio connector calls `CallToolAsync` with a token tied to the tool timeout, and SDK 2.4.1 has a cancellation-registration path on requests. MeowHub has no test for it. Verify with the MH test. If it doesn't, the query runs to MeowQuery's own timeout; propose the fix to MeowHub (reported 2026-12-21; in MeowHub's backlog as needing a test) | M1 (MeowHub test) |
 | O-6 | Should MeowHub forward the end client's name (e.g. in `_meta`) so that MeowQuery's audit can record it? Today `clientInfo` is always `MeowHub <version>`. This is a MeowHub change and nice-to-have (reported 2026-12-21) | Later |
 | O-7 | MeowHub M8 adds a `_fields` projection argument (paths such as `items[].id`) to every tool, and its cap message points to it. MeowQuery's compact rows (`columns` + arrays) cannot be projected by column name, so `_fields` only costs schema tokens here. Options: MeowHub lets projection be turned off per server or tool (proposed to MeowHub 2026-12-21), or MeowQuery's README says to choose columns in SQL. Re-check FR-12 when M8 ships | MeowHub M8 |
 
@@ -1035,11 +1060,13 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 - **Someone wants to use MeowQuery against real PII:** block it until v1.1 strict masking ships (§5.3).
 - **A shared or remote server is requested:** re-open D-16 (HTTP + auth).
 - **An NTLM need appears on Linux, macOS or Docker:** re-open D-17 with a GSSAPI / `gss-ntlmssp` spike.
-- **Core is not done by week 4:** cut in this order:
-  1. SQLite `analyze` timing.
-  2. PostgreSQL `analyze`.
-  3. The `pii` preset (keep explicit rules).
-- **The week-1 NTLM spike fails:** ship `integrated` + `sql` only, and move `ntlm` to v1.1.
+- **M1 is not done after 8 weeks:** cut in this order:
+  1. PostgreSQL in M1 (SQL Server alone is the first need; PostgreSQL moves to after M3).
+  2. PostgreSQL `analyze` in M2.
+  3. The `pii` preset in M3 (keep explicit rules).
+- **M4's gate opens** (the company SQL Server is reachable with an AD account, and the target database holds no real PII): run the NTLM spike next, ahead of M5.
+- **The M4 NTLM spike fails:** ship `integrated` only, and move `ntlm` to v1.1.
+- **Another developer wants to use MeowQuery:** bring back the team pilot (§11.3) and what §5.1 moved out of v1.0 (NuGet, binaries, SBOM, Cursor and VS Code, Windows CI).
 
 ---
 
