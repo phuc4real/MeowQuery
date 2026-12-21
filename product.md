@@ -1,0 +1,950 @@
+# MeowQuery — Product Requirements Document
+
+| Field | Value |
+|---|---|
+| Product | MeowQuery |
+| Type | Local Model Context Protocol (MCP) server for relational databases, used by AI coding agents |
+| Stack | C# / .NET 10 (LTS) |
+| Databases | SQL Server, PostgreSQL, SQLite |
+| Transport | stdio (local only) |
+| License | MIT |
+| Status | **Final — v1.0 (approved for build)** |
+| Date | 2026-12-21 |
+
+**Revision history**
+| Version | Change |
+|---|---|
+| v0.1 | Initial draft from research on `bytebase/dbhub` and `googleapis/mcp-toolbox` |
+| v0.2 | Decisions: name, .NET 10, MIT, `explain_sql` on by default, `MaxRows` = 400, `QueryTimeout` = 40 s, `GO` in v1.1, masking scoped to PII |
+| v0.3 | Decisions: actual plans (`analyze`), Entra ID in v1.1, PII from DB classification metadata, no SQLite audit sink, pilot = developers |
+| v0.4 | Decision: SQL Server NTLM with explicit domain credentials |
+| **v1.0** | **Final.** Scope cut to fit 1 dev / 1–2 months. Release split into v1.0 Pilot and v1.1 Governance. HTTP + auth removed (local stdio only). NTLM is Windows-only |
+
+> **How to read this document**
+> - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
+> - **[Decision]** marks something confirmed by the stakeholder (IDs D-x, see §13.1).
+> - **[Proposal]** marks a design choice made in this PRD.
+> - **[Assumption]** marks an item that is unconfirmed (IDs A-x, see §13.2).
+> - Each functional requirement is tagged with its release: **v1.0** or **v1.1**.
+
+---
+
+## 1. Overview
+
+### 1.1 Problem
+Developers using AI coding agents (Claude Code, Cursor, VS Code Copilot, etc.) want the agent to explore database schemas, run queries and help tune slow SQL. Existing open-source MCP database servers don't fit our .NET / SQL Server environment:
+
+- **No Windows Integrated authentication for SQL Server.** DBHub uses the `tedious` driver, which has no SSPI or Kerberos support **[Fact]**. Our SQL Server estate relies on AD identities.
+- **No PII masking or audit.** DBHub sends users to Bytebase's commercial product for data masking and audit logging **[Fact]**. MCP Toolbox documents neither, as far as the docs we read go.
+- **Not extensible in C#.** DBHub is TypeScript and MCP Toolbox is Go. Our team wants to own and extend the server in C# **[Decision D-15]**.
+- **Large tool catalogs cost context.** DBHub's own benchmark puts MCP Toolbox's prebuilt toolset at about 3,901 tokens of tool definitions, against 261 for DBHub's 2 tools **[Fact, vendor benchmark]**.
+
+### 1.2 Vision
+A **token-conscious, local MCP server for SQL Server, PostgreSQL and SQLite, built natively on .NET**. Its focus is schema exploration, querying and **query optimization**. It adds guardrails (read-only, row limits, timeouts), PII masking and audit logging.
+
+### 1.3 Positioning
+- **Model:** DBHub. Few tools, low token cost, progressive schema disclosure, per-tool guardrails.
+- **Usage model:** local only. The coding agent spawns MeowQuery over stdio on the developer's machine **[Decision D-16]**.
+- **Differentiators vs DBHub:**
+  1. SQL Server Windows Integrated auth, plus NTLM from non-domain-joined Windows machines.
+  2. `explain_sql` with actual execution plans.
+  3. Built-in PII masking and audit logging.
+  4. Native .NET, extensible in C#.
+
+---
+
+## 2. Goals and Non-goals
+
+### 2.1 Goals
+| # | Goal | Measured by | Release |
+|---|---|---|---|
+| G1 | Let a coding agent explore schemas and query SQL Server, PostgreSQL and SQLite | Built-in tools work on all 3 engines | v1.0 |
+| G2 | Keep context cost minimal | Default tool definitions (3 tools) ≤ 400 tokens (cl100k_base) | v1.0 |
+| G3 | Support query optimization work | Estimated and actual plans via `explain_sql` on all 3 engines | v1.0 |
+| G4 | Prevent accidental writes where configured | Zero writes pass the read-only test corpus | v1.0 |
+| G5 | Connect with AD identities on SQL Server | `integrated` and `ntlm` (Windows) work | v1.0 |
+| G6 | Mask PII in tool output | v1.0: best-effort masking. v1.1: strict, bypass-resistant masking | v1.0 / v1.1 |
+| G7 | Make every tool call traceable | 1 audit event per call | v1.0 |
+| G8 | Trivial install and setup for .NET developers | One command (`dnx MeowQuery` or `dotnet tool install`) plus a DSN or a JSON file | v1.0 |
+
+### 2.2 Non-goals
+- **Remote or shared deployment.** There is no HTTP transport, network listener, or HTTP/token authentication. MeowQuery runs locally under the developer's identity **[Decision D-16]**.
+- Approval workflows, schema migrations, RBAC or per-user permissions. The database stays the permission boundary.
+- Engines other than SQL Server, PostgreSQL and SQLite.
+- SQL templating by string interpolation (as in MCP Toolbox `templateParameters`).
+- MCP Resources and Prompts. DBHub exposes neither **[Fact, per docs read]**.
+- NTLM with explicit credentials on Linux, macOS or Docker **[Decision D-17]**.
+
+---
+
+## 3. Users and Use Cases
+
+| Persona | Use case | Release |
+|---|---|---|
+| **Application developer (pilot)** **[Decision D-12]** | Ask the coding agent about dev/local DB schema and data. Generate and debug queries. Tune slow queries with plans | v1.0 |
+| **Developer on a non-domain-joined Windows machine** | Connect to SQL Server with an AD account via NTLM | v1.0 |
+| **Developer working with real PII data** | Same as above, against a DB containing real personal data | **v1.1 only** (strict masking required, see §5.3) |
+
+**Pilot facts:**
+- Pilot users are developers.
+- Pilot databases hold **fake/seed data, not real PII** **[Decision D-18]**.
+- Usage is local, with coding agents.
+
+---
+
+## 4. Competitive Analysis
+
+### 4.1 Feature comparison
+
+| Capability | DBHub **[Fact]** | MCP Toolbox **[Fact]** | MeowQuery **[Proposal/Decision]** |
+|---|---|---|---|
+| Runtime | Node.js ≥ 22.5 (TypeScript) | Go binary, plus SDKs | .NET 10 |
+| Engines | PG, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, SQLite | 30+ (incl. `postgres`, `mssql`, `sqlite`) | SQL Server, PostgreSQL, SQLite |
+| Default tools | 2 (`execute_sql`, `search_objects`) | Many in prebuilt configs | 3 (`execute_sql`, `search_objects`, `explain_sql`) |
+| Execution plans | `explain_sql` opt-in (details not read) | Not in docs read | Estimated + **actual** plans (v1.0) |
+| Custom tools | TOML `[[tools]]`, typed params | YAML tools, typed params, `templateParameters` | JSON, typed params, binding only (v1.1) |
+| Config | TOML + CLI + env | YAML, `${ENV:default}` | JSON (.NET IConfiguration) + CLI + env |
+| Read-only | Per tool: keyword classifier + engine read-only | Docs recommend a read-only DB identity | Per tool: tokenizer classifier + engine read-only |
+| Row limit / timeouts | `max_rows` (+1 probe), `query_timeout`, `connection_timeout` | Not prominent in docs read | `MaxRows` 400, `QueryTimeout` 40 s, `ConnectionTimeout` |
+| Transports | stdio, HTTP | stdio, HTTP | **stdio only** |
+| SQL Server Integrated auth | No | Not documented | **Yes (v1.0)** |
+| SQL Server NTLM (explicit domain creds) | Yes (`authentication=ntlm` + `domain`) | Not documented | **Yes, Windows only (v1.0)** |
+| SQL Server Entra ID | Yes (access token, service principal) | Not documented | v1.1 |
+| PII masking | No (Bytebase commercial) | No (in docs read) | Best-effort (v1.0), strict + DB classification (v1.1) |
+| Audit logging | Workbench request traces; full audit is Bytebase commercial | OpenTelemetry traces and metrics | JSONL audit (v1.0) |
+| SSH tunnel | Yes | No | Later |
+
+### 4.2 Adopt, adapt or skip
+| Decision | Item | Rationale |
+|---|---|---|
+| **Adopt** (DBHub) | Minimal tool surface, `search_objects` with `detail_level`, source-suffixed tool names, response envelope, +1 probe-row truncation, two-layer read-only, `${VAR}` fail-fast interpolation, `--demo` | Proven token efficiency and safety model |
+| **Adopt** (Toolbox) | Typed parameter constraints (`allowedValues`, `minValue`, `maxValue`); bound values only | Safer custom tools (v1.1) |
+| **Adapt** | Config: TOML/YAML becomes JSON + IConfiguration | Native to .NET developers |
+| **Skip** | HTTP transport and auth, Toolbox `templateParameters`, prebuilt catalogs, SDKs | Local use only; injection risk; token cost |
+| **Add** | Actual plans, Integrated + NTLM auth, PII masking, audit | Differentiators (§1.3) |
+
+---
+
+## 5. Scope and Release Plan
+
+### 5.1 v1.0 — Pilot (1 dev, ~6–8 weeks) **[Decision D-15]**
+| Area | In scope |
+|---|---|
+| Engines | SQL Server, PostgreSQL, SQLite |
+| Transport | stdio |
+| Tools | `execute_sql`, `search_objects`, `explain_sql` (estimated + `analyze`), all on by default |
+| Guardrails | Per-tool `ReadOnly` (two layers), `MaxRows` 400, `QueryTimeout` 40 s, `ConnectionTimeout`, response size cap |
+| SQL Server auth | `sql`, `integrated`, `ntlm` (Windows only) |
+| PostgreSQL auth | Username/password, `sslmode` |
+| Config | JSON file, `--dsn` shortcut, CLI flags, env vars, `${VAR}` interpolation, startup validation, `--validate` |
+| Masking | **Best-effort**: `pii` preset + explicit rules + `Exclude`, applied to result columns |
+| Audit | **Minimal**: JSONL file with rotation and retention, fail-open |
+| Extras | `--demo` with a bundled SQLite sample DB |
+| Distribution | .NET tool on NuGet (`dnx` / `dotnet tool install`), self-contained single-file binaries (win-x64, linux-x64, osx-arm64) **[Proposal]** |
+
+### 5.2 v1.1 — Governance
+| Area | Items |
+|---|---|
+| Masking | **Strict mode** (blocks masked columns used in expressions or predicates), PII from **database classification metadata**, redaction of masked values in DB error messages |
+| Audit | `redact-literals` SQL mode, `fail-closed` policy, `classification_unavailable` events |
+| Tools | **Custom tools** with typed, validated parameters |
+| SQL Server | `GO` batch separator **[D-6]**, Entra ID authentication **[D-10]** |
+
+### 5.3 Release gate for real PII
+MeowQuery **must not be pointed at a database with real PII until v1.1 strict masking ships**. v1.0 masking is best-effort and can be bypassed with expressions such as `UPPER(email)`.
+- This is stated in the README and in the masking docs.
+- When masking is enabled in v1.0, MeowQuery logs a startup notice saying so.
+
+### 5.4 Later (unscheduled, on demand)
+`health_check` tool, SSH tunnel, config hot reload, OpenTelemetry, Docker image, NTLM on Linux/macOS/Docker, HTTP transport with authentication, additional engines. Each one needs a concrete use case before it is scheduled.
+
+---
+
+## 6. Functional Requirements
+
+Each FR has a release tag and **Acceptance Criteria (AC)**.
+
+### FR-1 Connections and Sources — v1.0 (Entra ID: v1.1)
+
+**FR-1.1 Source definition.** Each source has a unique `Id` (letters, digits, `_`), plus one of:
+- a `Dsn`;
+- a raw `ConnectionString` together with `Type`;
+- discrete fields: `Type`, `Host`, `Port`, `Database`, `User`, `Password`, and engine-specific fields.
+
+**FR-1.2 DSN formats:**
+
+| Engine | DSN | Notes |
+|---|---|---|
+| SQL Server | `sqlserver://user:pass@host:1433/db?encrypt=true&trustServerCertificate=false&instanceName=SQLEXPRESS&applicationIntent=ReadOnly` | `authentication=`: `sql` (default), `integrated`, `ntlm` (FR-1.6). Entra ID modes in v1.1 |
+| PostgreSQL | `postgres://user:pass@host:5432/db?sslmode=verify-full&sslrootcert=/path/ca.pem&search_path=app` | `postgresql://` also accepted. `sslmode`: `disable`, `require`, `verify-ca`, `verify-full` |
+| SQLite | `sqlite:///C:/data/app.db`, `sqlite:///./rel.db`, `sqlite:///:memory:` | Relative paths resolve against the config file directory, or the CWD when there is no config file |
+
+**FR-1.3 Drivers:**
+- SQL Server: `Microsoft.Data.SqlClient`.
+- PostgreSQL: `Npgsql`.
+- SQLite: `Microsoft.Data.Sqlite`.
+
+ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10).
+
+**FR-1.4 Startup behaviour.**
+- Non-lazy sources are connectivity-checked at startup, and startup fails fast on error.
+- With `Lazy: true`, a source connects on first use.
+- SQLite files are created only if at least one tool on the source is not read-only. Otherwise a missing file fails startup. This matches DBHub **[Fact]**.
+
+**FR-1.5 SQL Server `integrated`.**
+- Uses `Integrated Security=true` with the identity of the current process (SSPI on Windows: Kerberos, or NTLM fallback).
+- On Linux/macOS it uses SqlClient's Kerberos support (requires `kinit`). This is documented but **not a pilot target**.
+
+**FR-1.6 SQL Server `ntlm` (explicit domain credentials, Windows only) [Decision D-14, D-17; mechanism is a Proposal, verified by spike in week 1].**
+- **Purpose:** connect with an AD account from a Windows machine that is **not domain-joined** **[Decision D-19]**.
+- **Configuration:**
+  - DSN: `authentication=ntlm&domain=CORP` with the user and password in the DSN.
+  - Or discrete fields: `"Authentication": "ntlm"`, `"Domain"`, `"User"`, `"Password"`.
+  - `User` may be given as `DOMAIN\user`.
+  - A missing domain, user or password fails startup.
+- **Mechanism:**
+  - Call `LogonUser(…, LOGON32_LOGON_NEW_CREDENTIALS, LOGON32_PROVIDER_WINNT50)`. This works like `runas /netonly`: the credentials are used only for outbound network authentication.
+  - Open connections inside `WindowsIdentity.RunImpersonated`, with `Integrated Security=true`.
+  - One token per source, disposed on shutdown.
+- **Pooling:** an `ntlm` source's connections are never shared with other sources or identities.
+- **Non-Windows:** on Linux or macOS, `ntlm` fails startup with "`ntlm` is supported on Windows only; use `integrated` (Kerberos) or `sql`."
+- **Security:**
+  - NTLM is a legacy protocol that Microsoft has announced it will deprecate. The docs recommend Kerberos (`integrated`) where possible.
+  - MeowQuery logs a warning when `ntlm` is used with `encrypt=false`.
+  - The password is redacted everywhere (FR-9).
+- **Spike fallback:** if impersonated connections prove unreliable with SqlClient pooling, disable pooling for `ntlm` sources (`Pooling=false`) and document the performance cost.
+
+**FR-1.7 Conflict detection.** If a DSN and discrete fields disagree, startup fails and the error names both values, with passwords redacted.
+
+**AC**
+- [ ] Each engine connects via DSN, raw connection string, or discrete fields.
+- [ ] SQL Server connects with `integrated` on a domain-joined Windows host, and with `ntlm` from a **non-domain-joined** Windows machine. `SELECT SUSER_SNAME()` returns the configured `DOMAIN\user`.
+- [ ] `ntlm` on Linux/macOS, or with missing credentials, fails startup with a clear message. A wrong password returns `SOURCE_UNAVAILABLE` and no password appears in any output.
+- [ ] PostgreSQL honours all four `sslmode` values.
+- [ ] Unreachable sources produce a startup error with the source id, the reason and a redacted DSN.
+
+---
+
+### FR-2 Built-in Tools — v1.0 (`GO` separator: v1.1)
+
+**FR-2.1 Default tool set.**
+- Each source exposes `execute_sql`, `search_objects` and `explain_sql` **[Decision D-3]**.
+- If `Tools[]` contains any entry for a source, only the tools listed for that source are exposed **[Proposal]**. Sources with no entries keep the 3 defaults.
+
+**FR-2.2 Tool naming.**
+- With one source, tools keep their bare names.
+- With two or more sources, names get the source suffix, e.g. `execute_sql_dev_pg`. This matches DBHub **[Fact]**.
+
+**FR-2.3 `execute_sql`**
+- Input: `sql` (string, required).
+- Runs one or more `;`-separated statements in order. Splitting uses an engine-aware lexer that respects strings, `[brackets]`, `"identifiers"`, comments, and PostgreSQL `$tag$` quoting.
+- Returns one result entry per statement: `columns`, `rows`, `count` (rows returned or affected), and `truncated`.
+- SQL Server `PRINT` / info messages and PostgreSQL `NOTICE`s are returned in `messages`.
+- Duplicate column names get the suffixes `_1`, `_2`, as in DBHub **[Fact]**.
+- `BEGIN` / `COMMIT` / `ROLLBACK` are allowed only on tools that are not read-only.
+- **SQL Server `GO`:**
+  - v1.0 rejects any line containing only `GO` with `VALIDATION_ERROR` ("`GO` batch separator is supported from v1.1"). Nothing is executed.
+  - v1.1 splits batches on a standalone, case-insensitive `GO`. `GO n` is not supported **[Decision D-6]**.
+
+**FR-2.4 `search_objects`** (progressive disclosure; same contract as DBHub **[Fact]**)
+
+| Param | Type | Default | Notes |
+|---|---|---|---|
+| `object_type` | enum | required | `schema`, `table`, `view`, `column`, `procedure`, `function`, `index` |
+| `pattern` | string | `%` | SQL LIKE, case-insensitive |
+| `schema` | string | – | Filter |
+| `table` | string | – | Requires `schema`. Only for `column` and `index` |
+| `detail_level` | enum | `names` | `names`, `summary`, `full` |
+| `limit` | int | 100 | Max 1000 |
+
+Output by detail level:
+- `names` returns `{name, schema}`.
+- `summary` adds `column_count`, `row_count` (estimate), and `comment`.
+- `full` adds `columns[]` (`name`, `type`, `nullable`, `default`, `description`, `masked`) and `indexes[]` (`name`, `columns`, `unique`, `primary`).
+
+| Engine | Catalogs | Comments | Row-count estimate |
+|---|---|---|---|
+| SQL Server | `sys.schemas`, `sys.objects`, `sys.columns`, `sys.indexes` | `sys.extended_properties` (`MS_Description`) | `sys.dm_db_partition_stats` |
+| PostgreSQL | `pg_catalog` (`pg_namespace`, `pg_class`, `pg_attribute`, `pg_index`, `pg_proc`) | `obj_description` / `col_description` | `pg_class.reltuples` |
+| SQLite | `sqlite_schema`, `pragma_table_info`, `pragma_index_list`, `pragma_index_info` | Not supported | `null` (an exact count is too costly) |
+
+**FR-2.5 `explain_sql`** **[Decision D-3, D-9]**
+- Inputs:
+  - `sql` (string, required).
+  - `analyze` (boolean, default `false`). This parameter only appears in the schema when the tool is not read-only.
+
+**Estimated plan (`analyze = false`):** nothing is executed. It always runs under read-only enforcement.
+
+| Engine | Mechanism | `format` |
+|---|---|---|
+| SQL Server | `SET SHOWPLAN_XML ON` | `xml` |
+| PostgreSQL | `EXPLAIN (FORMAT JSON) <sql>` | `json` |
+| SQLite | `EXPLAIN QUERY PLAN <sql>` | `text` |
+
+**Actual plan (`analyze = true`):** the query really executes, inside a transaction that is **always rolled back**.
+
+| Engine | Mechanism |
+|---|---|
+| SQL Server | `BEGIN TRAN` → `SET STATISTICS XML ON` → `<sql>` → `SET STATISTICS XML OFF` → `ROLLBACK` |
+| PostgreSQL | `BEGIN` → `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) <sql>` → `ROLLBACK` |
+| SQLite | `BEGIN` → `EXPLAIN QUERY PLAN <sql>` + timed execution → `ROLLBACK`. Returns the plan plus `elapsed_ms` and `rows`, because SQLite has no actual-plan format **[Proposal]** |
+
+Rules for `analyze = true`:
+- It is allowed only on tools that are not read-only. Otherwise the call is rejected with `READONLY_VIOLATION`.
+- It accepts exactly one `SELECT` / `WITH` / `INSERT` / `UPDATE` / `DELETE` / `MERGE` statement. DDL, `EXEC`/`CALL`, transaction control and multiple statements return `VALIDATION_ERROR`.
+- `QueryTimeout` applies. Result rows are discarded and never returned.
+- The tool description and docs warn that rollback does not undo every side effect. Identity and sequence increments persist, and so does anything a trigger does outside the transaction.
+- The audit event records `analyze: true`.
+
+**AC**
+- [ ] With no `Tools` entries, `tools/list` returns exactly 3 tools per source, and the definitions total ≤ 400 tokens for one source.
+- [ ] `search_objects` returns consistent shapes across all 3 engines for each `object_type` and `detail_level`.
+- [ ] `execute_sql` returns one result entry per statement in a batch. A `GO` line returns `VALIDATION_ERROR` and executes nothing (v1.0).
+- [ ] `explain_sql` with `analyze = false` never executes the query (checked by row counts before and after).
+- [ ] `analyze = true` returns runtime statistics: SQL Server XML with actual rows, PostgreSQL JSON with `Actual Rows`, SQLite `elapsed_ms` and `rows`. Data is unchanged after `UPDATE`/`DELETE` on all 3 engines.
+- [ ] `analyze = true` on a read-only tool returns `READONLY_VIOLATION`.
+
+---
+
+### FR-3 Custom Tools — **v1.1**
+
+- **Definition:** `Name` (unique, must not collide with built-ins), `Description`, `Source`, and `Statement` (parameterized SQL).
+- **Parameters:** `Name`, `Type` (`string`, `integer`, `float`, `boolean`, `array`) and `Description`, plus optional `Required` (default `true`), `Default`, `AllowedValues`, `MinValue`/`MaxValue`, `MaxLength`, and `Items`.
+- **Placeholders:** SQL Server `@p1` or `@name`; PostgreSQL `$1` or `@name`; SQLite `?`, `$name`, `@name` or `:name`. These follow DBHub's conventions **[Fact]**.
+- **Binding only.** Values are always bound as `DbParameter`. Arrays bind as:
+  - PostgreSQL: native arrays (`= ANY($1)`).
+  - SQL Server: JSON with `OPENJSON`.
+  - SQLite: JSON with `json_each`.
+- **Startup validation:** placeholder and parameter counts must match, types must be valid, and defaults must satisfy the constraints. Any violation fails startup.
+- **Per-tool options:** `ReadOnly`, `MaxRows`, `QueryTimeout` and `Masking` (opt-out for trusted statements, recorded in audit).
+
+**AC**
+- [ ] Invalid input is rejected with `VALIDATION_ERROR` before any DB round-trip.
+- [ ] A SQL-injection corpus passed through string parameters never changes query structure.
+- [ ] Misconfigured tools prevent startup with a clear message.
+
+---
+
+### FR-4 Guardrails — v1.0
+
+**FR-4.1 Read-only mode.**
+- `ReadOnly` is set per tool. The default is `false`, and `--readonly` forces it on for every tool.
+- Enforcement has two layers.
+
+- **Layer 1, statement classifier:**
+  - An engine-aware tokenizer strips comments and literals, splits statements, and checks each statement against an allow-list.
+  - Allowed on all engines: `SELECT`, `WITH` (with no data-modifying CTE), `EXPLAIN` (without `ANALYZE`), and `VALUES`.
+  - Allowed per engine:
+    - SQL Server: `sp_help*`, `sp_columns`.
+    - PostgreSQL: `SHOW`, `TABLE`.
+    - SQLite: an allow-list of read-only `PRAGMA`s.
+  - Rejected:
+    - `SELECT … INTO`, `EXEC`/`CALL` (except allow-listed system procedures), and session `SET` statements that change read-only state.
+    - `COPY … FROM`, `ATTACH`, `VACUUM`.
+    - All DDL, DML and DCL.
+- **Layer 2, engine enforcement:**
+
+| Engine | Mechanism | Caveat |
+|---|---|---|
+| PostgreSQL | `BEGIN TRANSACTION READ ONLY` per execution | Strong |
+| SQL Server | Explicit transaction that is always rolled back; optional `ApplicationIntent=ReadOnly` | Weaker: some statements can't run in a transaction, and identity/sequence increments persist. Layer 1 is the primary defense |
+| SQLite | Separate connection with `Mode=ReadOnly` + `PRAGMA query_only = ON` | Strong |
+
+- **Docs must say:** read-only mode is "a guardrail, not a permission boundary". This is DBHub's wording **[Fact]**. Use a least-privilege login where it matters.
+
+**FR-4.2 Row limit.**
+- `MaxRows` defaults to **400** for every tool **[Decision D-4]**. It can be overridden per source, per tool, or with `--max-rows`. `0` means unlimited.
+- MeowQuery reads up to `MaxRows + 1` rows. If the extra row exists, it sets `truncated: true`, stops reading and cancels the command. This is the DBHub probe-row approach **[Fact]**.
+- The user's own `TOP` / `LIMIT` is respected.
+
+**FR-4.3 Timeouts.**
+- `QueryTimeout` defaults to **40 s** **[Decision D-5]**. It is enforced through `DbCommand.CommandTimeout` and a `CancellationToken`, and on PostgreSQL also with `SET LOCAL statement_timeout`.
+- `ConnectionTimeout` defaults to 15 s **[Assumption A-4]**.
+- On timeout, MeowQuery cancels the command, discards the connection and returns `TIMEOUT`.
+
+**FR-4.4 Response size cap.**
+- Responses are capped at 1 MB **[Assumption A-4]**.
+- Long cell values are truncated with a `…[truncated N chars]` marker.
+- Binary values are returned as `<binary:N bytes>`.
+
+**AC**
+- [ ] A read-only corpus of ≥ 200 write and bypass attempts per engine yields zero successful writes. It includes comment-hidden DML, data-modifying CTEs, `SELECT INTO`, stacked statements, and case/unicode tricks.
+- [ ] With defaults, a 1,000-row query returns 400 rows and `truncated: true`. `truncated` is `true` only when rows were actually dropped.
+- [ ] With defaults, a query sleeping 60 s returns `TIMEOUT` after about 40 s.
+
+---
+
+### FR-5 Configuration — v1.0
+
+**FR-5.1 Sources of configuration.**
+- `--config <path>` loads a JSON file through `Microsoft.Extensions.Configuration`. No file is auto-discovered, which matches DBHub **[Fact]**.
+- `--dsn <dsn>`, optionally with `--id`, defines a single source with no file. `--dsn` and `--config` cannot be combined.
+
+**FR-5.2 Precedence:** CLI flags > env vars (`MEOWQUERY__Section__Key`) > config file > built-in defaults.
+
+**FR-5.3 Interpolation.**
+- `${VAR}` is replaced from the environment in any string value.
+- An unset variable fails startup and names the variable, as in DBHub **[Fact]**.
+- `${VAR:-default}` supplies a default.
+
+**FR-5.4 Validation.**
+- Everything is validated at startup: schema, enums, ranges, references, name uniqueness, masking rule syntax.
+- All errors are reported together.
+- `--validate` checks the config and connectivity, then exits non-zero on any error.
+
+**FR-5.5 Example (`meowquery.json`, v1.0):**
+
+```json
+{
+  "Defaults": {
+    "MaxRows": 400,
+    "QueryTimeout": 40,
+    "ConnectionTimeout": 15
+  },
+  "Sources": [
+    {
+      "Id": "dev_sql",
+      "Description": "Local SQL Server, Windows Integrated auth",
+      "Dsn": "sqlserver://localhost:1433/Sales?authentication=integrated&encrypt=true&trustServerCertificate=true"
+    },
+    {
+      "Id": "shared_sql",
+      "Description": "Shared dev SQL Server via NTLM from a non-domain-joined laptop",
+      "Type": "sqlserver",
+      "Host": "sql-dev.corp.local",
+      "Port": 1433,
+      "Database": "Sales",
+      "Authentication": "ntlm",
+      "Domain": "CORP",
+      "User": "${CORP_USER}",
+      "Password": "${CORP_PASSWORD}",
+      "Encrypt": true
+    },
+    {
+      "Id": "dev_pg",
+      "Dsn": "postgres://${PG_USER}:${PG_PASSWORD}@localhost:5432/app?sslmode=disable",
+      "Lazy": true
+    },
+    {
+      "Id": "local",
+      "Dsn": "sqlite:///./data/dev.db"
+    }
+  ],
+  "Tools": [
+    { "Name": "execute_sql", "Source": "shared_sql", "ReadOnly": true },
+    { "Name": "search_objects", "Source": "shared_sql" },
+    { "Name": "explain_sql", "Source": "shared_sql", "ReadOnly": true }
+  ],
+  "Masking": {
+    "Enabled": true,
+    "HashSalt": "${MASKING_SALT:-dev-salt}",
+    "Presets": ["pii"],
+    "Rules": [
+      { "Match": "*.dbo.Customers.Phone", "Strategy": "partial", "KeepLast": 4 },
+      { "Match": "*.dbo.Customers.NationalId", "Strategy": "full" }
+    ],
+    "Exclude": [
+      { "Match": "*.dbo.Products.Name" }
+    ]
+  },
+  "Audit": {
+    "Enabled": true,
+    "Directory": "./logs",
+    "RollingInterval": "Day",
+    "MaxFileSizeMB": 100,
+    "RetainedFileCount": 30,
+    "SqlText": "full"
+  }
+}
+```
+In this example:
+- `dev_sql`, `dev_pg` and `local` have no `Tools` entries, so they get the 3 default tools (write-enabled, so `analyze` works).
+- `shared_sql` is read-only, so it gets estimated plans only.
+
+**AC**
+- [ ] The example loads with zero errors when the referenced env vars are set. An unset `${VAR}` without a default fails startup and names the variable.
+- [ ] An env override (e.g. `MEOWQUERY__Defaults__QueryTimeout=5`) takes effect.
+
+---
+
+### FR-6 Transport — v1.0
+
+- **stdio only** **[Decision D-16]**. The coding agent spawns `meowquery`, and the two talk JSON-RPC over stdin/stdout.
+- Implementation uses the official MCP C# SDK (`ModelContextProtocol`) **[Assumption A-3]**.
+- **Only protocol messages may be written to stdout.** All logs and diagnostics go to stderr.
+- MeowQuery opens no network listener.
+- MCP cancellation notifications propagate to `DbCommand.Cancel()`.
+
+**AC**
+- [ ] Works with Claude Code, Cursor and VS Code (Copilot agent mode). Client setup snippets are in the README.
+- [ ] An automated test confirms that nothing but protocol messages is written to stdout, including during startup errors.
+
+---
+
+### FR-7 CLI — v1.0
+
+| Flag | Env | Default | Description |
+|---|---|---|---|
+| `--config <path>` | `MEOWQUERY_CONFIG` | – | JSON config file |
+| `--dsn <dsn>` | `MEOWQUERY_DSN` | – | Single-source shortcut |
+| `--id <id>` | `MEOWQUERY_ID` | `default` | Source id for `--dsn` |
+| `--readonly` | `MEOWQUERY_READONLY` | `false` | Force all tools read-only |
+| `--max-rows <n>` | `MEOWQUERY_MAX_ROWS` | `400` | Default row cap (`0` = unlimited) |
+| `--query-timeout <s>` | `MEOWQUERY_QUERY_TIMEOUT` | `40` | Default query timeout |
+| `--demo` | – | `false` | Bundled SQLite sample DB |
+| `--validate` | – | – | Validate config and connectivity, then exit |
+| `--log-level <level>` | `MEOWQUERY_LOG_LEVEL` | `Information` | stderr log level |
+| `--version`, `-v` | – | – | Print version |
+
+**AC**
+- [ ] `--help` lists all flags. `--validate` exits non-zero on any error.
+
+---
+
+### FR-8 Demo Mode — v1.0
+
+`--demo` starts a bundled SQLite sample database with no other configuration. The sample has about 10 tables (employees, customers, orders) with **fake** PII, and `pii` masking is enabled so it can be demonstrated.
+
+**AC**
+- [ ] `dnx MeowQuery --demo` works on a clean machine with the .NET 10 SDK. `meowquery --demo` works with the self-contained binary.
+
+---
+
+### FR-9 Responses, Errors and Logging — v1.0
+
+**FR-9.1 Envelope.** The shape follows DBHub **[Fact]**. Rows are compact arrays with a single `columns` header, to save tokens **[Proposal]**.
+
+```json
+{ "success": true,
+  "data": { "source_id": "dev_sql",
+            "statements": [ { "sql": "SELECT Id, Email FROM dbo.Customers", "columns": ["Id","Email"], "rows": [[1,"j***@acme.com"]], "count": 1, "truncated": false } ],
+            "messages": [] } }
+```
+
+```json
+{ "success": false, "error": "Write statements are not allowed on read-only tool 'execute_sql_shared_sql'.", "code": "READONLY_VIOLATION" }
+```
+
+**FR-9.2 Error codes:**
+
+| Code | Meaning |
+|---|---|
+| `VALIDATION_ERROR` | Bad input, unsupported statement (e.g. `GO` in v1.0) |
+| `READONLY_VIOLATION` | Write rejected on a read-only tool (classifier or engine) |
+| `TIMEOUT` | Query or connection timeout |
+| `SOURCE_UNAVAILABLE` | Cannot connect or authenticate |
+| `EXECUTION_ERROR` | Database error |
+| `INTERNAL_ERROR` | Unexpected error (details in stderr logs only) |
+| `MASKING_VIOLATION` | **v1.1:** strict masking blocked the query |
+
+**FR-9.3 Logging.**
+- Structured logs via `Microsoft.Extensions.Logging`, written to stderr.
+- Passwords and connection-string secrets are always redacted.
+
+**AC**
+- [ ] Every failure path returns one of these codes.
+- [ ] No password appears in any log, even at `Trace` level (grep test).
+
+---
+
+### FR-10 PII Data Masking — v1.0 best-effort, v1.1 strict
+
+**FR-10.1 Scope: PII only [Decision D-8].**
+- Masking targets data that identifies a person.
+- Not masked: business-sensitive non-personal data, and free-text content scanning.
+- Compliance-specific behaviour is out of scope, because no compliance requirements have been stated.
+
+**FR-10.2 How PII columns are identified (v1.0):**
+1. **Explicit rules.** `Masking.Rules[]`, where `Match` is `source.schema.table.column` with `*` globs (case-insensitive; SQLite schema = `main`). When several rules match, the most specific wins.
+2. **`pii` preset** (opt-in via `"Presets": ["pii"]`) **[Proposal]**. It matches column names case-insensitively, ignoring `_`, `-` and spaces. It is conservative by design.
+
+| Category | Column-name patterns (examples) | Strategy |
+|---|---|---|
+| Email | `email`, `email_address`, `*_email` | `email` |
+| Phone | `phone`, `phone_number`, `mobile`, `*_phone` | `partial` (last 4) |
+| Government ID | `ssn`, `national_id`, `passport_number`, `tax_id`, `citizen_id`, `id_card_number` | `full` |
+| Person name | `first_name`, `last_name`, `full_name`, `middle_name`, `customer_name`, `contact_name` | `partial` (first 1) |
+| Date of birth | `dob`, `date_of_birth`, `birth_date`, `birthday` | `redact-type` |
+| Postal address | `street_address`, `address_line1`, `address_line2`, `home_address`, `postal_code`, `zip_code` | `full` |
+| Network identifiers | `ip_address`, `client_ip` | `full` |
+| Payment card | `card_number`, `credit_card`, `pan` | `partial` (last 4) |
+
+3. **`Exclude[]`** removes preset false positives. It never overrides an explicit rule.
+
+Precedence (v1.0): rules, then preset. v1.1 inserts database classification between them (FR-10.6).
+
+**FR-10.3 Strategies:**
+
+| Strategy | Example |
+|---|---|
+| `full` | `123-45-6789` → `***` |
+| `partial` | `0912345678` → `******5678` (`KeepFirst`, `KeepLast`) |
+| `email` | `john.doe@acme.com` → `j***@acme.com` |
+| `hash` | `42` → `h:9f86d0…` (HMAC-SHA256 with `HashSalt`; deterministic, so values can still be joined and grouped) |
+| `null` | → `null` |
+| `redact-type` | → `<masked:date>` |
+
+**FR-10.4 Application (v1.0, best-effort).**
+- Masking is applied to `execute_sql` result sets after fetch and before serialization.
+- Columns are resolved through `DbDataReader.GetColumnSchema()` (`BaseSchemaName`, `BaseTableName`, `BaseColumnName`) where the provider supplies them. Otherwise the fallback matches on result column name or alias.
+- `search_objects` at `full` detail marks matching columns `masked: true`.
+- **Known v1.0 limitations:**
+  - Expressions bypass masking, e.g. `UPPER(email)`, `email + ''`, `CAST(...)`. So do predicates used for inference, such as `WHERE email LIKE 'a%'`.
+  - DB error messages are not redacted.
+  - These limitations are why the release gate in §5.3 exists.
+- When masking is enabled, startup logs this notice: "Masking is best-effort in v1.0 — do not use with real PII."
+
+**FR-10.5 Strict mode — v1.1.**
+- `Masking.Mode: "strict"` (default in v1.1).
+- The classifier resolves identifier references. A masked column referenced anywhere **other than** as a plain projected column is rejected with `MASKING_VIOLATION`. That covers expressions, casts, concatenation, `WHERE` / `JOIN` / `ORDER BY` / `GROUP BY` predicates, and JSON/XML functions.
+- Allowed uses: `COUNT(col)`, `col IS [NOT] NULL`, and `SELECT *` (the projected columns are masked).
+- Values of masked columns are redacted from DB error messages and `messages` where detectable.
+- **Docs must say:** masking is a guardrail. For defense in depth, also use database-native controls: SQL Server Dynamic Data Masking or column permissions, and PostgreSQL views or column privileges.
+
+**FR-10.6 PII from database classification metadata — v1.1 [Decision D-11; details are Proposal].**
+
+| Engine | Metadata | PII by default |
+|---|---|---|
+| SQL Server | `sys.sensitivity_classifications` (2019+ / Azure SQL). Fallback: extended properties `sys_information_type_name` / `sys_sensitivity_label_name` | `information_type` in `Name`, `Contact Info`, `National ID`, `SSN`, `Date Of Birth`, `Credit Card`, `Health`, `Networking`. Not PII: `Credentials`, `Financial`, `Banking`, `Other` |
+| PostgreSQL | `pg_seclabels` column labels (requires a label provider, e.g. PostgreSQL Anonymizer `anon`) | Labels from `Providers` (default `["anon"]`) matching `LabelPattern` (default `(?i)\bpii\b|personal|MASKED WITH`) |
+| SQLite | None | n/a |
+
+- Configured as `Masking.Classification`: `Enabled` (default on when masking is enabled), `DefaultStrategy` (`full`), `Map[]` (strategy per information type or label), `RefreshMinutes` (10), and `Required` (default `false`).
+- If the metadata can't be read, MeowQuery logs a warning, writes a `classification_unavailable` audit event, and continues with rules and preset. With `Required: true`, startup fails instead.
+- Precedence: rules, then classification, then preset.
+
+**AC — v1.0**
+- [ ] With `Presets: ["pii"]`, every column in a PII fixture schema (one per category, all 3 engines) is masked in `execute_sql` output. Non-PII fixtures (`Products.Name`, `Orders.Total`) are not.
+- [ ] Each strategy produces the specified output. `hash` gives the same result across calls and restarts.
+- [ ] `Exclude[]` entries are never masked by the preset.
+- [ ] Masked values never appear in the audit log or stderr logs.
+- [ ] Masking adds ≤ 10% latency on a 1,000-row × 20-column result.
+
+**AC — v1.1**
+- [ ] In strict mode, a bypass corpus of ≥ 50 patterns per engine is blocked or masked.
+- [ ] SQL Server columns classified with a PII information type are masked with no rule. `Credentials` and `Financial` columns are not.
+- [ ] PostgreSQL columns with a matching `SECURITY LABEL` are masked (test image with a label provider).
+- [ ] Missing classification permissions produce a warning and an audit event, or a startup failure when `Required: true`.
+
+---
+
+### FR-11 Audit Logging — v1.0 minimal, v1.1 extended
+
+**FR-11.1 Events (v1.0).**
+- Exactly **one `tool_call` event per tool call**, including blocked and failed calls. The `outcome` field says which: `success`, `error:<CODE>` or `blocked:<CODE>`.
+- Additional events: `startup` (records the version, sources, and auth mode with account name only), `shutdown`, `config_error`.
+
+**FR-11.2 Event schema (JSON Lines, v1.0):**
+
+```json
+{
+  "timestamp": "2026-12-21T08:15:30.123Z",
+  "eventId": "01JF8Z…",
+  "eventType": "tool_call",
+  "correlationId": "17",
+  "principal": "os:CORP\\jdoe",
+  "clientInfo": { "name": "claude-code", "version": "2.x" },
+  "tool": "execute_sql_dev_sql",
+  "source": "dev_sql",
+  "readOnly": false,
+  "analyze": null,
+  "statementHash": "sha256:…",
+  "sqlText": "SELECT Id, Email FROM dbo.Customers WHERE Id = 42",
+  "outcome": "success",
+  "rowsReturned": 1,
+  "rowsAffected": null,
+  "truncated": false,
+  "maskedColumns": ["dbo.Customers.Email"],
+  "durationMs": 42,
+  "serverVersion": "1.0.0"
+}
+```
+- `principal` is the OS user running MeowQuery **[Assumption A-6]**.
+- `correlationId` is the MCP request id.
+- `clientInfo` comes from MCP `initialize`.
+- `SqlText` modes:
+  - v1.0: `full` (default) or `hash-only`.
+  - v1.1 adds `redact-literals`, which becomes the v1.1 default.
+
+**FR-11.3 Sink and delivery (v1.0).**
+- **JSONL file sink only.** There is no SQLite or database sink **[Decision D-13]**.
+- Files roll by day and/or size, with retention by file count. The default directory is the OS app-data folder (`%LOCALAPPDATA%\MeowQuery\audit`, `~/.local/share/meowquery/audit`) **[Proposal]**.
+- Writes are asynchronous through a bounded channel (capacity 10,000).
+- **Fail-open:** if the channel is full or the file can't be written, the event is dropped, a drop counter is incremented, and a warning is logged to stderr. Pending events are flushed on shutdown.
+- Audit is never written to stdout.
+
+**FR-11.4 v1.1 additions.**
+- `redact-literals` SQL mode.
+- `FailurePolicy: fail-closed`, which rejects tool calls while the sink is failing.
+- New outcomes and events: `blocked:MASKING_VIOLATION` and `classification_unavailable`.
+- Custom-tool `parameters`, redacted by default.
+
+**AC — v1.0**
+- [ ] N tool calls produce exactly N `tool_call` events, covering success, error and blocked outcomes.
+- [ ] No passwords or masked values appear in audit output (automated test).
+- [ ] Rotation by day and by size works, and retention deletes old files.
+- [ ] Audit overhead is ≤ 2 ms p95 per call. An unwritable directory does not block tool calls (fail-open).
+
+---
+
+## 7. Tool Contracts (MCP)
+
+Descriptions are kept short to meet the token budget (G2). The final wording is set in implementation.
+
+### 7.1 `execute_sql`
+```json
+{
+  "name": "execute_sql",
+  "description": "Execute SQL on the dev_sql (sqlserver) database. Max 400 rows.",
+  "inputSchema": {
+    "type": "object",
+    "properties": { "sql": { "type": "string", "description": "SQL statement(s), ';'-separated" } },
+    "required": ["sql"]
+  },
+  "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false }
+}
+```
+- Annotations reflect the tool's `ReadOnly` setting. Clients may use them for confirmation UX, but MeowQuery does not rely on them for enforcement.
+
+### 7.2 `search_objects`
+```json
+{
+  "name": "search_objects",
+  "description": "Search database objects. Start with detail_level=names, then drill down.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "object_type": { "type": "string", "enum": ["schema","table","view","column","procedure","function","index"] },
+      "pattern": { "type": "string", "description": "LIKE pattern, default %" },
+      "schema": { "type": "string" },
+      "table": { "type": "string", "description": "Requires schema; for column/index" },
+      "detail_level": { "type": "string", "enum": ["names","summary","full"] },
+      "limit": { "type": "integer", "minimum": 1, "maximum": 1000 }
+    },
+    "required": ["object_type"]
+  },
+  "annotations": { "readOnlyHint": true }
+}
+```
+
+### 7.3 `explain_sql`
+```json
+{
+  "name": "explain_sql",
+  "description": "Show a query's execution plan. analyze=true runs it in a rolled-back transaction and returns the actual plan.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "sql": { "type": "string", "description": "Query to explain" },
+      "analyze": { "type": "boolean", "description": "Actual plan (executes, then rolls back)" }
+    },
+    "required": ["sql"]
+  },
+  "annotations": { "readOnlyHint": false, "destructiveHint": false }
+}
+```
+- On a read-only tool, `analyze` is left out of the schema, the description says "estimated plan only", and `readOnlyHint` is `true`.
+- Output: `{ "success": true, "data": { "source_id": "...", "analyze": false, "format": "xml|json|text", "plan": "...", "elapsed_ms": null, "rows": null } }`.
+
+---
+
+## 8. Non-functional Requirements
+
+| Category | Requirement |
+|---|---|
+| **Platform** | .NET 10 LTS **[D-2]**. Windows is the primary pilot platform. Linux and macOS are supported except for `ntlm` |
+| **License** | MIT **[D-7]**. Dependencies must be MIT-compatible, checked in CI |
+| **Distribution** | .NET tool on NuGet (`dnx MeowQuery`, `dotnet tool install -g MeowQuery`). Self-contained single-file binaries (win-x64, linux-x64, osx-arm64). MCP registry `server.json` entry **[Proposal]** |
+| **Startup** | ≤ 1 s to ready with lazy sources, excluding DB connect time. ReadyToRun builds. Native AOT is not a v1 goal |
+| **Performance** | Tool overhead (excluding DB time) ≤ 10 ms p95 for a 1,000-row result. Rows are streamed and never materialized beyond `MaxRows + 1` |
+| **Token efficiency** | 3 default tools ≤ 400 tokens per source, enforced by a CI gate. Compact row encoding |
+| **Concurrency** | Concurrent tool calls are safe. Per-source pool limits. SQLite writes are serialized |
+| **Statelessness** | No query results are persisted. Only audit files are written to disk |
+| **Security** | No network listener. Secrets via env or user-secrets, never logged. Dependency vulnerability scanning in CI. SBOM published with each release |
+| **Compatibility** | SQL Server 2016+ / Azure SQL; PostgreSQL 13+; SQLite 3.35+ **[A-5]**. Classification masking (v1.1) needs SQL Server 2019+ for `sys.sensitivity_classifications`, with the extended-property fallback on older versions |
+| **Maintainability** | Connector abstraction, so a new engine needs no changes to Core. ≥ 80% line coverage in Core |
+| **Docs** | README quick start, config reference, client setup (Claude Code, Cursor, VS Code), security notes (read-only and masking limits, the §5.3 release gate, NTLM caveats) |
+
+---
+
+## 9. Architecture
+
+### 9.1 Solution layout [Proposal]
+```
+MeowQuery.sln
+├─ src/
+│  ├─ MeowQuery.Cli/                   # Entry point, CLI, host builder, MCP stdio wiring
+│  ├─ MeowQuery.Core/                  # Config + validation, ToolRegistry, SqlClassifier,
+│  │                                   # ResultFormatter, MaskingEngine, AuditLogger
+│  ├─ MeowQuery.Connectors.SqlServer/  # Microsoft.Data.SqlClient; integrated + NTLM (Windows impersonation)
+│  ├─ MeowQuery.Connectors.PostgreSql/ # Npgsql
+│  └─ MeowQuery.Connectors.Sqlite/     # Microsoft.Data.Sqlite
+├─ tests/
+│  ├─ MeowQuery.Core.Tests/            # Lexer, classifier, masking, config, formatter
+│  ├─ MeowQuery.Integration.Tests/     # Testcontainers (mssql, postgres) + SQLite
+│  └─ MeowQuery.Corpus/                # Read-only (and v1.1 masking) bypass corpora
+└─ demo/                               # Demo SQLite DB + sample config
+```
+
+### 9.2 Key abstractions
+```csharp
+public interface IDbConnector
+{
+    string Engine { get; }                       // "sqlserver" | "postgres" | "sqlite"
+    ISqlDialect Dialect { get; }                 // lexer rules, quoting, read-only allow-list
+    Task<ExecutionResult> ExecuteAsync(ExecutionRequest request, CancellationToken ct);   // L2 read-only, timeout, MaxRows+1, cancel
+    Task<SearchResult> SearchObjectsAsync(SearchRequest request, CancellationToken ct);
+    Task<ExplainResult> ExplainAsync(ExplainRequest request, CancellationToken ct);       // estimated | analyze (rolled back)
+}
+```
+- `IConnectionFactory` per source handles auth modes. For `ntlm` it wraps the connection open in `WindowsIdentity.RunImpersonated`.
+- **Core services:**
+  - `SqlClassifier`: split statements and classify them for read-only.
+  - `MaskingEngine`: rules, preset and strategies; in v1.1 also strict reference checks and classification.
+  - `ToolRegistry`: builds MCP tool definitions from config.
+  - `ResultFormatter`: envelope, compact rows, size caps.
+  - `AuditLogger`: bounded channel plus the JSONL file sink.
+- **v1.1 additions:** `IClassificationProvider` per engine, an identifier-reference resolver for strict mode, and `CustomToolExecutor`.
+- **Custom lexer [Assumption A-7]:** a custom lexer is enough for v1.0 classification. A parser such as ScriptDom for T-SQL is evaluated for the v1.1 strict-mode resolver.
+
+### 9.3 Request flow
+```
+Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
+  └─► ToolRegistry dispatch ─► input validation
+        └─► SqlClassifier (split, read-only L1, GO check)
+              └─► IDbConnector (connection/auth, read-only L2, timeout, MaxRows+1, cancel)
+                    └─► MaskingEngine.apply ─► ResultFormatter (envelope, caps)
+                          └─► AuditLogger.enqueue ─► response
+```
+
+---
+
+## 10. Testing Strategy
+
+| Level | Scope | Tooling |
+|---|---|---|
+| Unit | Lexer and splitter per dialect, read-only classifier, `GO` detection, masking rules, preset and strategies, config validation, interpolation, formatter | xUnit |
+| Corpus | ≥ 200 read-only bypass attempts per engine against real engines. v1.1 adds ≥ 50 masking bypasses per engine | Data-driven tests |
+| Integration | All tools on SQL Server and PostgreSQL containers and SQLite. Timeouts, cancellation, truncation, `analyze` rollback | Testcontainers for .NET |
+| Windows auth | `integrated` on a domain-joined machine. `ntlm` from a non-domain-joined Windows VM against a lab-domain SQL Server | Documented manual test for v1.0 pilot; CI job later **[Proposal]** |
+| Protocol | `initialize`, `tools/list`, `tools/call` over stdio; stdout purity | MCP Inspector, SDK client |
+| Token budget | Token count of `tools/list` in CI; fails if > 400 | Script |
+| Performance | Formatter, masking and audit overhead | BenchmarkDotNet |
+| Client smoke | Claude Code, Cursor, VS Code | Release checklist |
+
+---
+
+## 11. Delivery Plan, Pilot and Acceptance
+
+### 11.1 v1.0 delivery plan (1 dev) [Assumption A-8: estimate, not a commitment]
+| Week | Work | Checkpoint |
+|---|---|---|
+| 1 | **Spike:** NTLM via `LogonUser` + `RunImpersonated` with SqlClient from a non-domain-joined machine, and SQL Server read-only layer 2. Solution skeleton, config, MCP stdio, SQLite connector | Spike go / no-go |
+| 2 | `execute_sql`, lexer and read-only classifier, guardrails, `search_objects` on SQLite | |
+| 3 | SQL Server connector (`sql`, `integrated`, `ntlm`), SQL Server metadata | |
+| 4 | PostgreSQL connector and metadata | **Core done**: 3 engines × 2 core tools. If not, cut scope (§13.5) |
+| 5 | `explain_sql` estimated + `analyze` on 3 engines | |
+| 6 | Best-effort masking, JSONL audit | |
+| 7 | `--demo`, packaging (NuGet tool, binaries), docs, token gate, corpus run | |
+| 8 | Buffer, pilot onboarding | v1.0 release |
+
+### 11.2 v1.0 release acceptance
+- [ ] All v1.0 AC pass on Windows CI. Integration tests also pass on Linux CI (excluding `ntlm`).
+- [ ] Zero successful writes in the read-only corpus.
+- [ ] The 3 default tools are ≤ 400 tokens.
+- [ ] Verified with Claude Code, Cursor and VS Code over stdio.
+- [ ] Docs include the guardrail caveats and the §5.3 real-PII release gate.
+
+### 11.3 Developer pilot
+- Pilot developers use MeowQuery with their coding agent against dev, test or seed databases (no real PII).
+- Feedback areas: setup friction, `search_objects` usefulness, `explain_sql` for tuning, masking false positives, NTLM experience.
+- **Exit criteria must be agreed by the product owner before the pilot starts** (open item O-3). Candidate measures **[Proposal]**: number of active pilot developers and weeks of use; queries tuned with `explain_sql`; zero unintended-write incidents; setup time per developer.
+
+---
+
+## 12. Roadmap
+
+| Release | Items |
+|---|---|
+| **v1.0 Pilot** | §5.1 |
+| **v1.1 Governance** | §5.2: strict masking, DB classification, error redaction, custom tools, audit extensions, `GO` separator, Entra ID |
+| **Later (on demand)** | `health_check`, SSH tunnel, hot reload, OpenTelemetry, Docker image, NTLM on Linux/macOS, HTTP transport + auth, more engines |
+
+---
+
+## 13. Decisions, Assumptions, Risks and Open Items
+
+### 13.1 Confirmed decisions (stakeholder)
+| ID | Decision | Applied in |
+|---|---|---|
+| D-1 | Product name **MeowQuery** | Header |
+| D-2 | **.NET 10 (LTS)** | §8 |
+| D-3 | `explain_sql` **on by default** (query optimization is a primary workflow) | FR-2.1, FR-2.5 |
+| D-4 | Default `MaxRows` = **400** | FR-4.2 |
+| D-5 | Default `QueryTimeout` = **40 s** | FR-4.3 |
+| D-6 | SQL Server `GO` separator in **v1.1** | FR-2.3 |
+| D-7 | License **MIT** | Header, §8 |
+| D-8 | Masking covers **PII only** | FR-10.1 |
+| D-9 | `explain_sql` **actual plans** (`analyze`), only on non-read-only tools, always rolled back | FR-2.5 |
+| D-10 | SQL Server **Entra ID** in **v1.1** | FR-1.2, §5.2 |
+| D-11 | PII also detected from **DB classification metadata** (v1.1) | FR-10.6 |
+| D-12 | **Pilot users are developers** | §3, §11.3 |
+| D-13 | **No SQLite/database audit sink**. JSONL only | FR-11.3 |
+| D-14 | SQL Server **NTLM** with explicit domain credentials in v1.0 | FR-1.6 |
+| D-15 | Reasons to build: **Windows Integrated auth, PII masking + audit, extensibility in C#**. Release split into **v1.0 Pilot / v1.1 Governance** to fit **1 dev, ~1–2 months** | §1.1, §5 |
+| D-16 | **Local use with coding agents only: stdio, no HTTP transport or auth** | FR-6, §2.2 |
+| D-17 | NTLM is **Windows-only**. No Linux/macOS/Docker NTLM | FR-1.6 |
+| D-18 | Pilot databases contain **fake data, no real PII** | §3, §5.3 |
+| D-19 | NTLM use case: **non-domain-joined Windows developer machines** | FR-1.6 |
+
+### 13.2 Assumptions
+| ID | Assumption |
+|---|---|
+| A-3 | We use the official MCP C# SDK (`ModelContextProtocol`). The exact version is pinned at implementation time. |
+| A-4 | `ConnectionTimeout` 15 s; response cap 1 MB. |
+| A-5 | Minimum engine versions: SQL Server 2016 / Azure SQL, PostgreSQL 13, SQLite 3.35. |
+| A-6 | The audit `principal` is the OS user running MeowQuery. |
+| A-7 | A custom lexer is enough for v1.0 read-only classification. Strict masking (v1.1) may need a real parser. |
+| A-8 | The v1.0 delivery plan (§11.1) is an estimate for 1 developer, not a commitment. |
+| A-9 | The `pii` preset pattern list (FR-10.2) is a starting point, to be refined from pilot feedback. |
+
+### 13.3 Risks
+| ID | Risk | Mitigation |
+|---|---|---|
+| R-1 | SQL Server has no session-level read-only mode, so layer 2 is weaker | Classifier is the primary defense. Corpus tests. Docs recommend read-only logins |
+| R-2 | v1.0 best-effort masking is easy to bypass | §5.3 release gate. Startup notice. Strict mode in v1.1 |
+| R-3 | `GetColumnSchema()` base-column metadata varies by provider and query shape | Name/alias fallback. Per-engine integration tests |
+| R-4 | `ntlm` impersonation may interact badly with SqlClient pooling | Week-1 spike. Fallback: `Pooling=false` for `ntlm` sources |
+| R-5 | NTLM is deprecated by Microsoft and may be blocked in some domains | Docs recommend `integrated`/Kerberos. `ntlm` is opt-in |
+| R-6 | `analyze` executes real statements, and some side effects survive rollback | Non-read-only tools only. Single statement. Timeout. Audit flag. Docs warning |
+| R-7 | A 1-developer schedule has no slack for surprises | Week-4 checkpoint with pre-agreed cuts (§13.5) |
+| R-8 | Token budget creep | CI token gate |
+
+### 13.4 Open items (non-blocking for v1.0)
+| ID | Item | Needed by |
+|---|---|---|
+| O-1 | Should `analyze` be allowed for `SELECT`-only statements on read-only tools (e.g. a read replica)? Currently not allowed (D-9) | v1.1 |
+| O-2 | Which PostgreSQL label provider do teams use, if any (`anon`, `sepgsql`, none)? This sets the FR-10.6 defaults | v1.1 |
+| O-3 | Pilot exit criteria and success targets (§11.3). Owner: product owner | Before pilot start |
+| O-4 | Which engines and versions the pilot developers use first. This orders integration-test effort | Week 1 |
+
+### 13.5 Decision triggers (when to revisit)
+- **Someone wants to use MeowQuery against real PII:** block it until v1.1 strict masking ships (§5.3).
+- **A shared or remote server is requested:** re-open D-16 (HTTP + auth).
+- **An NTLM need appears on Linux, macOS or Docker:** re-open D-17 with a GSSAPI / `gss-ntlmssp` spike.
+- **Core is not done by week 4:** cut in this order:
+  1. SQLite `analyze` timing.
+  2. PostgreSQL `analyze`.
+  3. The `pii` preset (keep explicit rules).
+- **The week-1 NTLM spike fails:** ship `integrated` + `sql` only, and move `ntlm` to v1.1.
+
+---
+
+## 14. References
+
+- DBHub: https://github.com/bytebase/dbhub. Docs: https://dbhub.ai (tools `execute_sql`, `search_objects`, custom tools; TOML config; CLI).
+- MCP Toolbox for Databases: https://github.com/googleapis/mcp-toolbox. Docs: https://mcp-toolbox.dev (configuration; sources `postgres`, `mssql`, `sqlite`; tools; authentication; telemetry).
+- Model Context Protocol: https://modelcontextprotocol.io
+- MCP C# SDK: https://github.com/modelcontextprotocol/csharp-sdk
+
+> Research note: the DBHub and MCP Toolbox facts above come from their public README and documentation as read on 2026-12-21. They were not verified against source code. Items there marked as unverified were deliberately not relied on.
