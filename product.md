@@ -19,6 +19,7 @@
 | v0.3 | Decisions: actual plans (`analyze`), Entra ID in v1.1, PII from DB classification metadata, no SQLite audit sink, pilot = developers |
 | v0.4 | Decision: SQL Server NTLM with explicit domain credentials |
 | **v1.0** | **Final.** Scope cut to fit 1 dev / 1–2 months. Release split into v1.0 Pilot and v1.1 Governance. HTTP + auth removed (local stdio only). NTLM is Windows-only |
+| v1.0.1 | **MeowHub compatibility** (D-20, FR-12). Startup no longer connects to databases. Response cap lowered to 80,000 characters, with row-aware truncation. MCP result shape defined. Graceful stop on stdin EOF. Stable tool definitions and the `ToolNameSuffix` option |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -45,6 +46,7 @@ A **token-conscious, local MCP server for SQL Server, PostgreSQL and SQLite, bui
 ### 1.3 Positioning
 - **Model:** DBHub. Few tools, low token cost, progressive schema disclosure, per-tool guardrails.
 - **Usage model:** local only. The coding agent spawns MeowQuery over stdio on the developer's machine **[Decision D-16]**.
+- **Host:** MeowQuery must also work as a local server behind **MeowHub's MCP gateway** (connector `mcp-stdio`), which then exposes it to Claude Code **[Decision D-20]**. See FR-12.
 - **Differentiators vs DBHub:**
   1. SQL Server Windows Integrated auth, plus NTLM from non-domain-joined Windows machines.
   2. `explain_sql` with actual execution plans.
@@ -83,6 +85,7 @@ A **token-conscious, local MCP server for SQL Server, PostgreSQL and SQLite, bui
 |---|---|---|
 | **Application developer (pilot)** **[Decision D-12]** | Ask the coding agent about dev/local DB schema and data. Generate and debug queries. Tune slow queries with plans | v1.0 |
 | **Developer on a non-domain-joined Windows machine** | Connect to SQL Server with an AD account via NTLM | v1.0 |
+| **Developer using MeowHub** | Run MeowQuery as a local server in MeowHub's MCP gateway, with its secrets kept in MeowHub's vault, so that MeowHub is the only MCP entry in Claude Code | v1.0 |
 | **Developer working with real PII data** | Same as above, against a DB containing real personal data | **v1.1 only** (strict masking required, see §5.3) |
 
 **Pilot facts:**
@@ -187,8 +190,10 @@ Each FR has a release tag and **Acceptance Criteria (AC)**.
 ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10).
 
 **FR-1.4 Startup behaviour.**
-- Non-lazy sources are connectivity-checked at startup, and startup fails fast on error.
-- With `Lazy: true`, a source connects on first use.
+- **Config errors fail startup:** schema, references, missing `${VAR}`, `ntlm` on non-Windows. MeowQuery exits non-zero with the reason on stderr.
+- **Startup never connects to a database** (FR-12, MH-2). Sources connect on first use, and `tools/list` is computed from the config alone.
+- An unreachable database, or failed authentication, is reported when a tool is called: `SOURCE_UNAVAILABLE` with the reason. The next call tries again.
+- `--validate` (FR-7) is the explicit connectivity check.
 - SQLite files are created only if at least one tool on the source is not read-only. Otherwise a missing file fails startup. This matches DBHub **[Fact]**.
 
 **FR-1.5 SQL Server `integrated`.**
@@ -221,7 +226,7 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 - [ ] SQL Server connects with `integrated` on a domain-joined Windows host, and with `ntlm` from a **non-domain-joined** Windows machine. `SELECT SUSER_SNAME()` returns the configured `DOMAIN\user`.
 - [ ] `ntlm` on Linux/macOS, or with missing credentials, fails startup with a clear message. A wrong password returns `SOURCE_UNAVAILABLE` and no password appears in any output.
 - [ ] PostgreSQL honours all four `sslmode` values.
-- [ ] Unreachable sources produce a startup error with the source id, the reason and a redacted DSN.
+- [ ] With an unreachable source, startup still succeeds and `tools/list` works. Calls to that source return `SOURCE_UNAVAILABLE` with the source id, the reason and a redacted DSN. `--validate` reports it and exits non-zero.
 
 ---
 
@@ -234,6 +239,15 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 **FR-2.2 Tool naming.**
 - With one source, tools keep their bare names.
 - With two or more sources, names get the source suffix, e.g. `execute_sql_dev_pg`. This matches DBHub **[Fact]**.
+- `ToolNameSuffix` controls this: `auto` (default, the behaviour above), `always` (suffix even with one source), or `never` (only valid with one source).
+  - With `auto`, adding a second source renames every existing tool. A host that versions tools, such as MeowHub, then sees the old tools as gone and the new ones as new.
+  - Use `always`, or one source per MeowQuery process (FR-12, MH-3), to keep names stable.
+- Source `Id` is at most 24 characters, so `mcp__<server>__search_objects_<id>` stays within Claude Code's 64-character limit (FR-12, MH-10).
+
+**FR-2.6 Stable tool definitions.**
+- For the same config, `tools/list` returns the same names, descriptions, schemas and annotations, in the same order, on every start.
+- Descriptions contain **no tunable values or runtime state**: no row limits, timeouts, versions or connection status. Limits are reported in results instead (`truncated`, `truncated_reason`).
+- A description may name the engine and the source's `Description`, which helps hosts that search tools.
 
 **FR-2.3 `execute_sql`**
 - Input: `sql` (string, required).
@@ -363,13 +377,15 @@ Rules for `analyze = true`:
 - On timeout, MeowQuery cancels the command, discards the connection and returns `TIMEOUT`.
 
 **FR-4.4 Response size cap.**
-- Responses are capped at 1 MB **[Assumption A-4]**.
-- Long cell values are truncated with a `…[truncated N chars]` marker.
+- A tool's text output is capped at **80,000 characters** by default, which is about 20,000 tokens at 4 characters per token (`MaxResponseChars`, configurable) **[Proposal]**. The cap stays below MeowHub's 25,000-token response cap **[Fact]** and Claude Code's MCP output limit (FR-12, MH-7).
+- **Row-aware truncation:** when the next row would pass the cap, MeowQuery stops adding rows and sets `truncated: true` and `truncated_reason: "size"`. Row-limit truncation sets `truncated_reason: "max_rows"`. The output is always valid JSON, never cut mid-value.
+- Cell values longer than 4,000 characters are shortened with a `…[truncated N chars]` marker.
 - Binary values are returned as `<binary:N bytes>`.
 
 **AC**
 - [ ] A read-only corpus of ≥ 200 write and bypass attempts per engine yields zero successful writes. It includes comment-hidden DML, data-modifying CTEs, `SELECT INTO`, stacked statements, and case/unicode tricks.
 - [ ] With defaults, a 1,000-row query returns 400 rows and `truncated: true`. `truncated` is `true` only when rows were actually dropped.
+- [ ] A 400-row × 50-column result stays under 80,000 characters with `truncated_reason: "size"`, and the output is valid JSON.
 - [ ] With defaults, a query sleeping 60 s returns `TIMEOUT` after about 40 s.
 
 ---
@@ -422,8 +438,7 @@ Rules for `analyze = true`:
     },
     {
       "Id": "dev_pg",
-      "Dsn": "postgres://${PG_USER}:${PG_PASSWORD}@localhost:5432/app?sslmode=disable",
-      "Lazy": true
+      "Dsn": "postgres://${PG_USER}:${PG_PASSWORD}@localhost:5432/app?sslmode=disable"
     },
     {
       "Id": "local",
@@ -473,11 +488,19 @@ In this example:
 - Implementation uses the official MCP C# SDK (`ModelContextProtocol`) **[Assumption A-3]**.
 - **Only protocol messages may be written to stdout.** All logs and diagnostics go to stderr.
 - MeowQuery opens no network listener.
-- MCP cancellation notifications propagate to `DbCommand.Cancel()`.
+- MCP cancellation notifications (`notifications/cancelled`) propagate to `DbCommand.Cancel()`.
+- **Graceful stop:** when stdin reaches end of input, MeowQuery does the following and exits with code 0 **within 1 second**:
+  1. Cancels in-flight commands.
+  2. Flushes the audit file.
+  3. Closes its connections.
+
+  Hosts close stdin to stop a server. MeowHub kills the process 2 s after that **[Fact]**.
+- Ctrl+C and SIGTERM take the same path.
 
 **AC**
 - [ ] Works with Claude Code, Cursor and VS Code (Copilot agent mode). Client setup snippets are in the README.
 - [ ] An automated test confirms that nothing but protocol messages is written to stdout, including during startup errors.
+- [ ] Closing stdin during a running 30 s query ends the process with exit code 0 in under 1 s, and the audit file holds the call.
 
 ---
 
@@ -513,6 +536,12 @@ In this example:
 ### FR-9 Responses, Errors and Logging — v1.0
 
 **FR-9.1 Envelope.** The shape follows DBHub **[Fact]**. Rows are compact arrays with a single `columns` header, to save tokens **[Proposal]**.
+
+**MCP result mapping (v1.0) [Proposal]:**
+- Every result is **one `text` content block** holding the compact JSON envelope.
+- There is no `structuredContent` and no `outputSchema` in v1.0. That halves the payload, and MeowHub passes text through unchanged **[Fact]**.
+- A failed call (`success: false`) also sets MCP **`isError: true`**, so hosts and clients count it as a tool error.
+- Protocol-level errors (an unknown tool, malformed arguments) are JSON-RPC errors, as the SDK produces them.
 
 ```json
 { "success": true,
@@ -661,7 +690,7 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 ```
 - `principal` is the OS user running MeowQuery **[Assumption A-6]**.
 - `correlationId` is the MCP request id.
-- `clientInfo` comes from MCP `initialize`.
+- `clientInfo` comes from MCP `initialize`. Behind a gateway such as MeowHub, this is the gateway's client, not the end client (open item O-6).
 - `SqlText` modes:
   - v1.0: `full` (default) or `hash-only`.
   - v1.1 adds `redact-literals`, which becomes the v1.1 default.
@@ -669,8 +698,8 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 **FR-11.3 Sink and delivery (v1.0).**
 - **JSONL file sink only.** There is no SQLite or database sink **[Decision D-13]**.
 - Files roll by day and/or size, with retention by file count. The default directory is the OS app-data folder (`%LOCALAPPDATA%\MeowQuery\audit`, `~/.local/share/meowquery/audit`) **[Proposal]**.
-- Writes are asynchronous through a bounded channel (capacity 10,000).
-- **Fail-open:** if the channel is full or the file can't be written, the event is dropped, a drop counter is incremented, and a warning is logged to stderr. Pending events are flushed on shutdown.
+- Writes go through a bounded channel (capacity 10,000) to a single writer that **flushes after every event**. A host that kills the process, such as MeowHub after its 2 s stop grace, loses at most the event being written.
+- **Fail-open:** if the channel is full or the file can't be written, the event is dropped, a drop counter is incremented, and a warning is logged to stderr. Pending events are flushed on graceful stop (FR-6).
 - Audit is never written to stdout.
 
 **FR-11.4 v1.1 additions.**
@@ -687,6 +716,59 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 
 ---
 
+### FR-12 MeowHub Compatibility — v1.0 [Decision D-20]
+
+MeowHub is the owner's Windows workspace app. Its MCP gateway can run a local stdio MCP server and expose that server's tools to Claude Code over its local endpoint `/mcp/{server}`. MeowQuery must work well as such a server.
+
+**FR-12.1 MeowHub behaviour that affects MeowQuery [Fact]**
+
+Source: the MeowHub repo at commit `036e01b` (M4b in progress): `docs/design/mcp-gateway.md` §5.2, §6, §9, §10.3; `docs/plan/M4b.md`; `docs/spikes/m4b-stdio.md`; `src/MeowHub.Mcp/Runtime/{ToolPipeline,StdioProcessHost,GatewayOptions}.cs`.
+
+| Area | MeowHub behaviour |
+|---|---|
+| Launch | Starts its own `Process` in a Job Object of its own, never elevated. A bare command is resolved on `PATH` with `PATHEXT`. A `.cmd`/`.bat` runs through `cmd.exe` and **refuses arguments containing `" & \| < > ^ % ! ( )`**. The working folder defaults to the user's profile. The environment is MeowHub's own, plus the config's `env`, plus `secretEnv` values read from its vault |
+| Discovery | Import runs a separate short-lived process for `tools/list`. Every later start lists the tools again and diffs them: **new tools start disabled**, description changes are **held for approval**, schema changes are **breaking** (the tool is marked stale), and removed tools are marked "gone upstream" |
+| Lifecycle | Started on the first call (start timeout 60 s). Stopped after 10 idle minutes. **Stop = stdin closed, then 2 s grace, then the job is killed.** After a crash, backoff of 1 s, 5 s and 30 s, then Failed. At most 8 servers run at once |
+| Tool timeout | **30 s by default**. It can be overridden per tool (1 s to 10 min) |
+| Response cap | **25,000 tokens** (text characters / 4). A response over the cap is cut and returned as an `isError` text |
+| Content | Text blocks, `structuredContent` and `isError` pass through. Images and audio are replaced by a note |
+| Destructive audit | A tool whose `readOnlyHint` is not `true` and whose `destructiveHint` is not `false` is audited (started and finished rows). If the audit row can't be written, the call is refused |
+| Retries / breaker | They live in the HTTP client, so they don't apply to stdio servers |
+| Names | Claude Code sees `mcp__<server>__<tool>`, at most 64 characters. A MeowHub server name is at most 12 characters |
+| Logs | stderr goes to a per-server log (1 MB, one rotation) with vault secrets masked. Results are masked the same way |
+| Protocol | MCP C# SDK 2.4.1 client. Negotiates `2026-07-28` with SDK servers |
+
+On this machine `dnx` is `C:\Program Files\dotnet\dnx.cmd` **[Fact]**, so a `dnx` launch goes through MeowHub's `.cmd` path above.
+
+**FR-12.2 Requirements**
+
+| ID | Requirement |
+|---|---|
+| MH-1 | **Launch.** The README has a "Use with MeowHub" section. It recommends: command = the full path to `meowquery.exe` (global tool or self-contained binary), args = `["--config", "<absolute path>"]`, and passwords as `secretEnv` referenced from the config with `${VAR}`. Do not launch with `dnx` (a `.cmd` shim) under MeowHub. Pass a DSN containing `&`, `%`, `!`, `(` or `)` through `MEOWQUERY_DSN` (secretEnv), never as an argument. |
+| MH-2 | **Discovery without a database.** `tools/list` is computed from config alone, and startup does no database I/O (FR-1.4). With the DB down, MeowHub can still import the server, and calls return `SOURCE_UNAVAILABLE`. |
+| MH-3 | **Stable definitions** (FR-2.6). In MeowHub, the recommended setup is **one MeowQuery server per database**, so tool names stay bare and MeowHub's server name is the namespace. A multi-source config should use `ToolNameSuffix: "always"`. |
+| MH-4 | **Fast start.** The `initialize` answer comes in ≤ 1 s (§8), because an idle-stopped server restarts on the next call. |
+| MH-5 | **Graceful stop** within 1 s of stdin EOF (FR-6), with the audit flushed per event (FR-11.3). |
+| MH-6 | **Timeouts.** The worst case is `ConnectionTimeout + QueryTimeout` = 55 s with defaults, which is longer than MeowHub's 30 s default. The README tells MeowHub users to set a 60 s tool timeout on `execute_sql` and `explain_sql`. MeowQuery cancels the DB command when it receives `notifications/cancelled` (open item O-5). |
+| MH-7 | **Response size.** MeowQuery's own cap is 80,000 characters with row-aware truncation (FR-4.4), so MeowHub's cut, which breaks JSON, never triggers. |
+| MH-8 | **Result shape.** One text block, `isError` on failure, no images (FR-9.1). |
+| MH-9 | **Accurate annotations** (§7): `execute_sql` on a non-read-only tool has `destructiveHint: true`, so MeowHub audits it. Read-only tools have `readOnlyHint: true`. |
+| MH-10 | **Name length.** Source `Id` ≤ 24 characters (FR-2.2). |
+| MH-11 | **stderr hygiene.** At `Information` level, stderr has no SQL text, no row data and no secrets, because it ends up in MeowHub's server log. SQL goes only to MeowQuery's audit file. |
+| MH-12 | **Protocol.** Built on the MCP C# SDK 2.x (the same line as MeowHub's 2.4.1). Supports `2026-07-28` over stdio, and `2025-11-25` for clients that connect directly. |
+
+**AC**
+- [ ] Added to MeowHub as "Local command (stdio)" with the full-path exe and `--config`, discovery lists the expected tools. After they are enabled, each works from Claude Code through MeowHub.
+- [ ] Discovery succeeds with the database stopped. A call then returns `SOURCE_UNAVAILABLE` with `isError: true`.
+- [ ] Idle stop followed by a new call, with unchanged config, shows **no** upstream changes in MeowHub's Tools tab.
+- [ ] MeowHub's Stop and Exit end MeowQuery by itself. The server log says "Stopped.", not "did not exit within 2 s". The audit file has every call.
+- [ ] With MeowHub's default 30 s timeout, a 45 s query is cancelled on the database side (`pg_stat_activity` / `sys.dm_exec_requests`). With a 60 s tool timeout, MeowQuery's own `TIMEOUT` comes back at about 40 s.
+- [ ] A large result is never cut by MeowHub's cap (no "over MeowHub's cap" notice).
+- [ ] A password given through MeowHub `secretEnv` appears in none of MeowQuery's audit file, MeowQuery's stderr, MeowHub's server log, or any result.
+- [ ] An `ntlm` source works when MeowQuery runs under MeowHub (non-elevated, in a Job Object).
+
+---
+
 ## 7. Tool Contracts (MCP)
 
 Descriptions are kept short to meet the token budget (G2). The final wording is set in implementation.
@@ -695,7 +777,7 @@ Descriptions are kept short to meet the token budget (G2). The final wording is 
 ```json
 {
   "name": "execute_sql",
-  "description": "Execute SQL on the dev_sql (sqlserver) database. Max 400 rows.",
+  "description": "Execute SQL on the dev_sql (sqlserver) database.",
   "inputSchema": {
     "type": "object",
     "properties": { "sql": { "type": "string", "description": "SQL statement(s), ';'-separated" } },
@@ -755,7 +837,7 @@ Descriptions are kept short to meet the token budget (G2). The final wording is 
 | **Platform** | .NET 10 LTS **[D-2]**. Windows is the primary pilot platform. Linux and macOS are supported except for `ntlm` |
 | **License** | MIT **[D-7]**. Dependencies must be MIT-compatible, checked in CI |
 | **Distribution** | .NET tool on NuGet (`dnx MeowQuery`, `dotnet tool install -g MeowQuery`). Self-contained single-file binaries (win-x64, linux-x64, osx-arm64). MCP registry `server.json` entry **[Proposal]** |
-| **Startup** | ≤ 1 s to ready with lazy sources, excluding DB connect time. ReadyToRun builds. Native AOT is not a v1 goal |
+| **Startup** | ≤ 1 s from process start to the `initialize` answer. No database I/O at startup (FR-1.4). ReadyToRun builds. Native AOT is not a v1 goal |
 | **Performance** | Tool overhead (excluding DB time) ≤ 10 ms p95 for a 1,000-row result. Rows are streamed and never materialized beyond `MaxRows + 1` |
 | **Token efficiency** | 3 default tools ≤ 400 tokens per source, enforced by a CI gate. Compact row encoding |
 | **Concurrency** | Concurrent tool calls are safe. Per-source pool limits. SQLite writes are serialized |
@@ -827,7 +909,8 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | Corpus | ≥ 200 read-only bypass attempts per engine against real engines. v1.1 adds ≥ 50 masking bypasses per engine | Data-driven tests |
 | Integration | All tools on SQL Server and PostgreSQL containers and SQLite. Timeouts, cancellation, truncation, `analyze` rollback | Testcontainers for .NET |
 | Windows auth | `integrated` on a domain-joined machine. `ntlm` from a non-domain-joined Windows VM against a lab-domain SQL Server | Documented manual test for v1.0 pilot; CI job later **[Proposal]** |
-| Protocol | `initialize`, `tools/list`, `tools/call` over stdio; stdout purity | MCP Inspector, SDK client |
+| Protocol | `initialize`, `tools/list`, `tools/call` over stdio; stdout purity; graceful stop on stdin EOF; `notifications/cancelled` | MCP Inspector, SDK client |
+| MeowHub | FR-12 AC. Automated: an SDK 2.4.x client test that mimics MeowHub's host (own `Process`, stdin close then 2 s grace, 30 s call timeout, definitions identical across restarts). Manual: exit check in a MeowHub Debug build on a scratch data folder | xUnit + MeowHub |
 | Token budget | Token count of `tools/list` in CI; fails if > 400 | Script |
 | Performance | Formatter, masking and audit overhead | BenchmarkDotNet |
 | Client smoke | Claude Code, Cursor, VS Code | Release checklist |
@@ -845,7 +928,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | 4 | PostgreSQL connector and metadata | **Core done**: 3 engines × 2 core tools. If not, cut scope (§13.5) |
 | 5 | `explain_sql` estimated + `analyze` on 3 engines | |
 | 6 | Best-effort masking, JSONL audit | |
-| 7 | `--demo`, packaging (NuGet tool, binaries), docs, token gate, corpus run | |
+| 7 | `--demo`, packaging (NuGet tool, binaries), docs (incl. "Use with MeowHub"), token gate, corpus run, **MeowHub exit check** (FR-12 AC) | |
 | 8 | Buffer, pilot onboarding | v1.0 release |
 
 ### 11.2 v1.0 release acceptance
@@ -853,6 +936,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 - [ ] Zero successful writes in the read-only corpus.
 - [ ] The 3 default tools are ≤ 400 tokens.
 - [ ] Verified with Claude Code, Cursor and VS Code over stdio.
+- [ ] Verified behind MeowHub's gateway (FR-12 AC), against the MeowHub version current at release.
 - [ ] Docs include the guardrail caveats and the §5.3 real-PII release gate.
 
 ### 11.3 Developer pilot
@@ -896,17 +980,19 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | D-17 | NTLM is **Windows-only**. No Linux/macOS/Docker NTLM | FR-1.6 |
 | D-18 | Pilot databases contain **fake data, no real PII** | §3, §5.3 |
 | D-19 | NTLM use case: **non-domain-joined Windows developer machines** | FR-1.6 |
+| D-20 | MeowQuery must **work well behind MeowHub's MCP gateway** (`mcp-stdio`) | FR-12, FR-1.4, FR-2.6, FR-4.4, FR-6, FR-9.1, FR-11.3 |
 
 ### 13.2 Assumptions
 | ID | Assumption |
 |---|---|
 | A-3 | We use the official MCP C# SDK (`ModelContextProtocol`). The exact version is pinned at implementation time. |
-| A-4 | `ConnectionTimeout` 15 s; response cap 1 MB. |
+| A-4 | `ConnectionTimeout` 15 s; response cap 80,000 characters (FR-4.4). |
 | A-5 | Minimum engine versions: SQL Server 2016 / Azure SQL, PostgreSQL 13, SQLite 3.35. |
 | A-6 | The audit `principal` is the OS user running MeowQuery. |
 | A-7 | A custom lexer is enough for v1.0 read-only classification. Strict masking (v1.1) may need a real parser. |
 | A-8 | The v1.0 delivery plan (§11.1) is an estimate for 1 developer, not a commitment. |
 | A-9 | The `pii` preset pattern list (FR-10.2) is a starting point, to be refined from pilot feedback. |
+| A-10 | MeowHub's behaviour in FR-12.1 is as of commit `036e01b` (M4b in progress). Its limits are settings and may change, so FR-12 is checked again against the MeowHub version current at release. |
 
 ### 13.3 Risks
 | ID | Risk | Mitigation |
@@ -919,6 +1005,8 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | R-6 | `analyze` executes real statements, and some side effects survive rollback | Non-read-only tools only. Single statement. Timeout. Audit flag. Docs warning |
 | R-7 | A 1-developer schedule has no slack for surprises | Week-4 checkpoint with pre-agreed cuts (§13.5) |
 | R-8 | Token budget creep | CI token gate |
+| R-9 | Under MeowHub, any change to a tool definition (description, schema, name) is held for approval or creates disabled tools, which adds friction after config changes | Stable definitions (FR-2.6), one source per server or `ToolNameSuffix: "always"`, docs explaining which config changes alter definitions (e.g. `ReadOnly` toggles `analyze`) |
+| R-10 | MeowHub's 30 s default tool timeout is shorter than MeowQuery's 40 s query timeout, so a long query ends with MeowHub's generic timeout | README setup step (60 s tool timeout). Cancellation propagated to the database (O-5) |
 
 ### 13.4 Open items (non-blocking for v1.0)
 | ID | Item | Needed by |
@@ -927,6 +1015,8 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | O-2 | Which PostgreSQL label provider do teams use, if any (`anon`, `sepgsql`, none)? This sets the FR-10.6 defaults | v1.1 |
 | O-3 | Pilot exit criteria and success targets (§11.3). Owner: product owner | Before pilot start |
 | O-4 | Which engines and versions the pilot developers use first. This orders integration-test effort | Week 1 |
+| O-5 | Does MeowHub's SDK client send `notifications/cancelled` when its tool timeout fires? Verify with the MH test. If it doesn't, the query runs to MeowQuery's own timeout; propose the fix to MeowHub | Week 7 |
+| O-6 | Should MeowHub forward the end client's name (e.g. in `_meta`) so that MeowQuery's audit can record it? This is a MeowHub change and nice-to-have | Later |
 
 ### 13.5 Decision triggers (when to revisit)
 - **Someone wants to use MeowQuery against real PII:** block it until v1.1 strict masking ships (§5.3).
@@ -946,5 +1036,6 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 - MCP Toolbox for Databases: https://github.com/googleapis/mcp-toolbox. Docs: https://mcp-toolbox.dev (configuration; sources `postgres`, `mssql`, `sqlite`; tools; authentication; telemetry).
 - Model Context Protocol: https://modelcontextprotocol.io
 - MCP C# SDK: https://github.com/modelcontextprotocol/csharp-sdk
+- MeowHub (local repo `D:\Repository\MeowHub`, commit `036e01b`): `docs/design/mcp-gateway.md`, `docs/plan/M4b.md`, `docs/spikes/m4b-stdio.md`, `src/MeowHub.Mcp/Runtime/ToolPipeline.cs`, `StdioProcessHost.cs`, `GatewayOptions.cs`, `src/MeowHub.Mcp/Connectors/Stdio/StdioConnector.cs`
 
 > Research note: the DBHub and MCP Toolbox facts above come from their public README and documentation as read on 2026-12-21. They were not verified against source code. Items there marked as unverified were deliberately not relied on.
