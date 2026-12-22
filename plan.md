@@ -1,9 +1,9 @@
 # Plan: MeowQuery v1.0 (Personal)
 
-> Builds v1.0 of `product.md` (PRD v1.0.4): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
+> Builds v1.0 of `product.md` (PRD v1.0.5): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21).
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25).
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -17,7 +17,7 @@
 - **This machine is not domain-joined** (`PartOfDomain = False`), and the company SQL Server can't be reached from it today. So M4 (`integrated`, `ntlm`) is gated (D-22).
 - **Some company databases hold real PII.** The databases the owner will test with hold none (D-24).
 - **Remote:** `origin` = `github.com/phuc4real/MeowQuery`, so GitHub Actions is available for CI.
-- **MeowHub:** `D:\repository\personal\MeowHub` at `9fa3740`. Its gateway behaviour is in PRD FR-12.1. The 4 findings sent on 2026-12-21 are in its `docs/backlog.md` (masking short secrets: to do early; `notifications/cancelled`: needs a test; `_fields` off: M8; client name: low). No MeowHub code was changed for them, so MH-1a's README guidance is the only protection for now.
+- **MeowHub:** `D:\Repository\MeowHub` at `fac3957` (re-checked 2026-12-22). Its gateway behaviour is in PRD FR-12.1. Of the 4 findings sent on 2026-12-21, 3 are done: only likely secrets are ticked Secret on import; a test shows a timed-out call is cancelled at the server; the client name is sent in `_meta` as `meowhub/client`. `_fields` stays open until M8 (O-7). Vault values are still masked at any length, so MH-1a's README guidance stays.
 
 ## Conventions
 
@@ -50,7 +50,7 @@
 | # | Question | Needed by |
 |---|---|---|
 | Q1 | **M4 gate:** when can the laptop reach the company SQL Server with an AD account (VPN, office network)? And which database there is confirmed to hold no real PII? Not urgent (owner, 2026-12-21). | When M4 starts |
-| Q2 | **First real use after M1:** which dev databases of your own will MeowQuery point at through MeowHub (engine, auth, roughly how large)? This is M1's "done when", so it is worth knowing early. | M1.5 |
+| Q2 | **First real use after M1:** the engine is SQL Server (owner, 2026-12-22; D-25). Still open: which dev database, and roughly how large? This is M1's "done when", so it is worth knowing early. | M1.5 |
 
 ## Not in this plan
 
@@ -93,7 +93,8 @@ Each spike writes `docs/spikes/<name>.md`: what was tried, what happened, the de
 Done (2026-12-21), details in `docs/spikes/s1-mcp-sdk.md` and `docs/spikes/s2-sqlserver-readonly.md`. Spike code in `spikes/`.
 - **S1:** custom handlers list tools exactly as built, byte-identical across starts. `notifications/cancelled` reaches the call's token. A `2025-11-25` client is answered with that version, and an SDK 2.4.1 client gets `2026-07-28`. stdout stays pure; a config error writes nothing there. Start to `initialize` answer: ~310 ms JIT, ~220–250 ms ReadyToRun.
   - **Found:** with `WithStdioServerTransport`, closing stdin during a call neither cancels the call nor ends the process, so MeowHub would kill it after 2 s (FR-6 fails). Fixed in the spike with an end-of-input wrapper on stdin, a stop token linked into every call, and `StopApplication()`: the process exits by itself with code 0 in ~38 ms, the call cancelled and the journal flushed. Ctrl+C and SIGTERM were not run (checked by hand in M1.1).
-- **S2:** a `COMMIT` or `ROLLBACK` inside the user's SQL escapes layer 2 and what follows is saved. `DBCC FREEPROCCACHE`/`DROPCLEANBUFFERS` and `CHECKPOINT` act outside the transaction. `CREATE/ALTER DATABASE`, `BACKUP`, `RECONFIGURE` and `KILL` refuse to run in a transaction. `ApplicationIntent=ReadOnly` does nothing without an AG. Identity values stay used. Written into PRD v1.0.4 (FR-4.1), with an `@@TRANCOUNT` check after each batch.
+- **S2:** a `COMMIT` or `ROLLBACK` inside the user's SQL escapes layer 2 and what follows is saved. `DBCC FREEPROCCACHE`/`DROPCLEANBUFFERS` and `CHECKPOINT` act outside the transaction. `CREATE/ALTER DATABASE`, `BACKUP`, `RECONFIGURE` and `KILL` refuse to run in a transaction. `ApplicationIntent=ReadOnly` does nothing without an AG. Identity values stay used. Written into PRD v1.0.4 (FR-4.1).
+  - **Second part (2026-12-22):** `@@TRANCOUNT` alone misses `COMMIT; …; BEGIN TRAN` and also reads 0 after ordinary errors that roll back. Comparing `CURRENT_TRANSACTION_ID()` before and after the batch saw every escape tried, as `sa` and as a `db_datareader` login. PRD v1.0.5 has the rule. The first part, run again, gave the same results.
 - **Also found:** `Microsoft.Data.SqlClient` 7.0.1 brings `System.Security.Cryptography.Pkcs` 9.0.13, which has known vulnerabilities (GHSA-846f-f764-76mx high, GHSA-2fmv-rv2c-59x7 moderate). M1.1 pins a patched version through Central Package Management (transitive pinning).
 
 ### M1.1: Skeleton, config, CLI, MCP over stdio
@@ -132,7 +133,7 @@ No database in this slice: everything is unit-tested, so M1.3 and M1.4 only add 
 
 - [ ] Connector on `Microsoft.Data.SqlClient`: `sql` auth; `encrypt`, `trustServerCertificate`, `instanceName`, `applicationIntent` from the DSN; `MaxPoolSize`. Connections open on first use. A failure gives `SOURCE_UNAVAILABLE` with the source id, reason and redacted DSN, and the next call tries again (FR-1.4). Engine version check on first connect (2016+, A-5).
 - [ ] **`execute_sql`**: statements in order; the `MaxRows + 1` probe, then cancel (FR-4.2); `QueryTimeout` through `CommandTimeout` and the token (FR-4.3); on `TIMEOUT` the command is cancelled and the connection discarded; MCP cancellation reaches `DbCommand.Cancel()` (FR-6). `PRINT` and info messages go into `messages`.
-- [ ] **Layer 2**: an explicit transaction that is always rolled back. After the batch, `@@TRANCOUNT` on the same connection: 0 means the user's SQL ended the transaction, so `READONLY_VIOLATION`, the connection discarded, recorded (FR-4.1, S2).
+- [ ] **Layer 2**: an explicit transaction that is always rolled back. The escape check of FR-4.1: `CURRENT_TRANSACTION_ID()` and `@@TRANCOUNT` before and after the batch on the same connection. An id that changed gives `READONLY_VIOLATION`, except after an error with `@@TRANCOUNT` 0, where the database's own error is returned. The connection is discarded in both cases. Tested below layer 1 (the classifier bypassed) with the S2 cases, including a failed conversion that must not be reported as a violation.
 - [ ] **`search_objects`** (FR-2.4): `sys.*` catalogs, `MS_Description`, `sys.dm_db_partition_stats`; every `object_type` and `detail_level`; `pattern` (LIKE, case-insensitive), `schema`, `table`, `limit` ≤ 1000.
 - [ ] `--validate` opens each SQL Server source.
 - [ ] **Corpus**: data-driven cases (`sql`, engine, expected `blocked` / `allowed`), ≥ 200 for SQL Server, run against the container (FR-4 AC). It includes every escape S2 found (`COMMIT`/`ROLLBACK` then DML, `EXEC('…')`, `sp_executesql`, `DBCC`, `CHECKPOINT`, `SHUTDOWN`) with case, comment and Unicode variants.
@@ -148,7 +149,7 @@ No database in this slice: everything is unit-tested, so M1.3 and M1.4 only add 
 
 ### M1.5: MeowHub and first real use
 
-- [ ] **MeowHub host test** (§10): an SDK 2.4.x client hosts MeowQuery as MeowHub does: its own `Process`, `ClientInfo` "MeowHub", a 30 s call timeout with cancellation, stdin close then 2 s grace then kill, definitions identical across restarts, a password passed as an env var appearing in no output. It also answers PRD O-5 for MeowQuery's side.
+- [ ] **MeowHub host test** (§10): an SDK 2.4.x client hosts MeowQuery as MeowHub does: its own `Process`, `ClientInfo` "MeowHub", a 30 s call timeout with cancellation, stdin close then 2 s grace then kill, definitions identical across restarts, a password passed as an env var appearing in no output. It also checks PRD O-5 on MeowQuery's side: after the timeout the query is gone from the database.
 - [ ] Packed as a local tool (D10) and added to MeowHub as "Local command (stdio)" with the full-path exe and `--config` (MH-1, MH-1a), on the owner's own dev database (Q2).
 - [ ] **M1 done when:** the owner asks Claude Code, through MeowHub, about that database's schema and data, and the calls work. Notes from that use go into this file.
 
@@ -166,7 +167,7 @@ No database in this slice: everything is unit-tested, so M1.3 and M1.4 only add 
 
 ### M3.2: Audit
 
-- [ ] **`AuditLogger`** (FR-11, v1.0): one `tool_call` per call (success, error, blocked), plus `startup`, `shutdown`, `config_error`; the FR-11.2 schema, `dbPrincipal` included; `SqlText` `full` / `hash-only`; JSONL in `Audit.Directory` or the app-data default; rolling by day and size; retention by file count; a bounded channel (10,000) with one writer that flushes after every event; fail-open with a drop counter and a stderr warning; flushed on graceful stop.
+- [ ] **`AuditLogger`** (FR-11, v1.0): one `tool_call` per call (success, error, blocked), plus `startup`, `shutdown`, `config_error`; the FR-11.2 schema, `dbPrincipal` and `endClient` (from `_meta`) included; `SqlText` `full` / `hash-only`; JSONL in `Audit.Directory` or the app-data default; rolling by day and size; retention by file count; a bounded channel (10,000) with one writer that flushes after every event; fail-open with a drop counter and a stderr warning; flushed on graceful stop.
 - Tests: FR-11 v1.0 AC; no masked value and no password in audit or stderr; audit ≤ 2 ms p95 (recorded); the process killed right after a call still has the event on disk.
 
 ### M3.3: Docs, packaging, exit check, release

@@ -4,6 +4,11 @@
 using Microsoft.Data.SqlClient;
 
 var cs = args[0];
+if (args.Contains("--escape-check"))
+{
+    await EscapeCheck.Run(cs);
+    return;
+}
 const string Db = "s2";
 
 await Exec(cs, $"IF DB_ID('{Db}') IS NOT NULL BEGIN ALTER DATABASE [{Db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{Db}]; END; CREATE DATABASE [{Db}];");
