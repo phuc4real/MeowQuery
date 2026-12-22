@@ -1,0 +1,1 @@
+T:System.Console;stdout carries the MCP protocol only. Log through ILogger, or use StandardStreams in MeowQuery.Cli.

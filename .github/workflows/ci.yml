@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet build MeowQuery.slnx -c Release
+      - run: dotnet test --solution MeowQuery.slnx -c Release --no-build
+      - name: No vulnerable packages
+        run: |
+          dotnet list MeowQuery.slnx package --vulnerable --include-transitive > vulnerable.txt
+          cat vulnerable.txt
+          if grep -q '>' vulnerable.txt; then exit 1; fi
+      - name: Licenses
+        # SNI.runtime is SqlClient's native part, under Microsoft's own redistributable license.
+        run: |
+          dotnet tool restore
+          dotnet tool run nuget-license -- -i src/MeowQuery.Cli/MeowQuery.Cli.csproj -t -a "MIT;Apache-2.0;PostgreSQL" -ignore "Microsoft.Data.SqlClient.SNI.runtime"

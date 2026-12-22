@@ -1,9 +1,9 @@
 # Plan: MeowQuery v1.0 (Personal)
 
-> Builds v1.0 of `product.md` (PRD v1.0.5): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
+> Builds v1.0 of `product.md` (PRD v1.0.6): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25).
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1.1 done (2026-12-22).
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -99,25 +99,34 @@ Done (2026-12-21), details in `docs/spikes/s1-mcp-sdk.md` and `docs/spikes/s2-sq
 
 ### M1.1: Skeleton, config, CLI, MCP over stdio
 
-- [ ] Pin `System.Security.Cryptography.Pkcs` to a patched version (S2) and keep `dotnet list package --vulnerable --include-transitive` clean in CI.
-- [ ] Layout of PRD §9.1: `src/MeowQuery.Cli`, `MeowQuery.Core`, `MeowQuery.Connectors.SqlServer`, `MeowQuery.Connectors.PostgreSql` (SQLite's project comes with M5). `tests/MeowQuery.Core.Tests`, `MeowQuery.Integration.Tests`, `MeowQuery.Corpus`, `MeowQuery.Protocol.Tests` (process-level tests through an SDK client). D1 build files. `LICENSE` (MIT). `README.md` stub. `.gitignore`. CI workflow (D9), green on the empty solution.
-- [ ] **Config model** (FR-5): `Defaults`, `Sources[]`, `Tools[]`, `ToolNameSuffix`, `MaxResponseChars`, `Masking`, `Audit`.
+- [x] Pin `System.Security.Cryptography.Pkcs` to a patched version (S2) and keep `dotnet list package --vulnerable --include-transitive` clean in CI.
+- [x] Layout of PRD §9.1: `src/MeowQuery.Cli`, `MeowQuery.Core`, `MeowQuery.Connectors.SqlServer`, `MeowQuery.Connectors.PostgreSql` (SQLite's project comes with M5). `tests/MeowQuery.Core.Tests`, `MeowQuery.Integration.Tests`, `MeowQuery.Corpus`, `MeowQuery.Protocol.Tests` (process-level tests through an SDK client). D1 build files. `LICENSE` (MIT). `README.md` stub. `.gitignore`. CI workflow (D9), green on the empty solution.
+- [x] **Config model** (FR-5): `Defaults`, `Sources[]`, `Tools[]`, `ToolNameSuffix`, `MaxResponseChars`, `Masking`, `Audit`.
   - JSON file through `IConfiguration`, `MEOWQUERY__Section__Key` env vars, CLI flags on top (FR-5.2).
   - `${VAR}` and `${VAR:-default}` in every string; an unset variable fails startup and names it (FR-5.3).
   - Validation reports every error together (FR-5.4): schema, enums, ranges, references (`Tools[].Source`), unique names, the FR-2.2 `Id` rule (≤ 24 characters, the pattern, unique without regard to case), `ToolNameSuffix: never` with 2+ sources, `ntlm` off Windows, missing `ntlm` fields.
   - Source forms: `Dsn`, `ConnectionString` + `Type`, discrete fields (FR-1.1). DSN parsing for `sqlserver://`, `postgres://` and `postgresql://` (FR-1.2). A DSN and fields that disagree fail startup with both values, passwords redacted (FR-1.7). `integrated` and `ntlm` are parsed and validated now, and refused at connect time until M4 with a clear message.
   - Relative paths (`Audit.Directory`) resolve against the config file's folder (FR-11.3).
   - `Redactor`: a DSN or connection string with every password replaced.
-- [ ] **CLI** (FR-7): every flag with its env var, `--help`, `--version`. `--dsn` + `--id` (default `default`), refused together with `--config`. `--validate` checks config here; connectivity is added with each connector.
-- [ ] **Logging** (D4) to stderr. A config error exits non-zero with the reasons on stderr and nothing on stdout.
-- [ ] **`ToolRegistry`** (FR-2.1, FR-2.2, FR-2.6, §7): 3 default tools per source, or only the source's `Tools[]` entries. Naming by `ToolNameSuffix`. Fixed order: sources in config order, then `execute_sql`, `search_objects`, `explain_sql`. Annotations from `ReadOnly` (MH-9). `analyze` only on writable `explain_sql`. Descriptions with no tunable values; source `Description` cut at 200 characters.
-- [ ] **MCP host** (D2): stdio transport, the custom handlers, a dispatcher that answers `INTERNAL_ERROR` ("not built yet") for tools that aren't built. One text block per result, `isError` on failure (FR-9.1).
-- [ ] **Graceful stop** (FR-6), as S1 found it must be done: stdin through an end-of-input wrapper given to `WithStreamServerTransport`; at end of input an app-wide stop token is cancelled and `StopApplication()` is called; every call's token is linked to the stop token; `ApplicationStopping` also cancels it (Ctrl+C, SIGTERM); `HostOptions.ShutdownTimeout` 1 s. The call handler catches cancellation and returns a result, so no stack trace reaches stderr. In-flight work is cancelled, the audit flushed (a no-op until M3.2), connections closed, exit 0 within 1 s. Ctrl+C checked by hand from a terminal.
+- [x] **CLI** (FR-7): every flag with its env var, `--help`, `--version`. `--dsn` + `--id` (default `default`), refused together with `--config`. `--validate` checks config here; connectivity is added with each connector.
+- [x] **Logging** (D4) to stderr. A config error exits non-zero with the reasons on stderr and nothing on stdout.
+- [x] **`ToolRegistry`** (FR-2.1, FR-2.2, FR-2.6, §7): 3 default tools per source, or only the source's `Tools[]` entries. Naming by `ToolNameSuffix`. Fixed order: sources in config order, then `execute_sql`, `search_objects`, `explain_sql`. Annotations from `ReadOnly` (MH-9). `analyze` only on writable `explain_sql`. Descriptions with no tunable values; source `Description` cut at 200 characters.
+- [x] **MCP host** (D2): stdio transport, the custom handlers, a dispatcher that answers `INTERNAL_ERROR` ("not built yet") for tools that aren't built. One text block per result, `isError` on failure (FR-9.1).
+- [x] **Graceful stop** (FR-6), as S1 found it must be done: stdin through an end-of-input wrapper given to `WithStreamServerTransport`; at end of input an app-wide stop token is cancelled and `StopApplication()` is called; every call's token is linked to the stop token; `ApplicationStopping` also cancels it (Ctrl+C, SIGTERM); `HostOptions.ShutdownTimeout` 1 s. The call handler catches cancellation and returns a result, so no stack trace reaches stderr. In-flight work is cancelled, the audit flushed (a no-op until M3.2), connections closed, exit 0 within 1 s. Ctrl+C checked by hand from a terminal.
 - Tests:
   - Config: interpolation, precedence, each validation error, the `Id` rule, DSN parsing per engine, conflicts, redaction (no password in any message).
   - Registry: names for 1 and 2 sources under `auto`, `always`, `never`. The same config gives a byte-identical `tools/list` across two starts.
   - Token gate (D7): the 3 tools of one source ≤ 400 tokens.
   - Protocol (process-level): `initialize` + `tools/list` with every source unreachable; time to `initialize` (≤ 1 s, Release); only JSON-RPC on stdout, also on a config error; stdin close → exit 0 in < 1 s.
+
+Done (2026-12-22). 126 tests pass on Windows.
+- **Measured:** start to the `initialize` answer: median ~750 ms JIT, ~600 ms ReadyToRun (8 runs each, idle machine; the S1 spike took ~615 ms the same day). Under a heavily loaded machine it took up to 2.6 s, so the startup test runs alone, after the others. The 3 tools cost 319 tokens.
+- **Stop:** end of input during a call < 1 s (in-process test, with a call that never ends). Ctrl+Break on Windows: code 0 in 30 ms. SIGTERM and SIGINT in a Linux container: code 0. Ctrl+C typed in a Windows terminal was not tried; it takes the same path as Ctrl+Break.
+- **Changed from the plan:** `MeowQuery.Integration.Tests` and `MeowQuery.Corpus` come with M1.3, when they have tests. The connector projects hold only their package references until M1.3 and M1.4. xUnit v3 4.x needs Microsoft Testing Platform on SDK 10 (`global.json`), so the command is `dotnet test --solution MeowQuery.slnx`. The license check ignores `Microsoft.Data.SqlClient.SNI.runtime` (Microsoft's own redistributable license).
+- **Code review before the commit:** 10 findings, all fixed. The code ones have a test, except the environment with names that differ only in case, which was checked by hand. Passwords could reach stderr in three ways (one variable for user and password, Npgsql's other password keys, a DSN given without `--dsn`); an empty `ReadOnly` made a tool writable; a call slow to cancel held up the stop, and is now left behind after 0.5 s.
+- **For M1.3:** a call left behind at a stop still has its connection open. The process exit closes it, and the server rolls back.
+- **Left as it is:** when a client cancels a call, the SDK logs one warning line with a stack trace on stderr, because it can't send the answer. It holds no SQL and no data.
+- **For M1.3:** masking configured but not built only logs a warning. Before `execute_sql` returns rows, decide whether `Masking.Enabled` should refuse to start until M3.1 [Proposal: yes].
 
 ### M1.2: Lexer, classifier, formatter, errors
 

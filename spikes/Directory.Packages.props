@@ -1,0 +1,6 @@
+<Project>
+  <!-- Spikes are throwaway and keep their own versions. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>

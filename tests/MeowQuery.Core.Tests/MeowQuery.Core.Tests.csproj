@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- xUnit1051: passing the test's token everywhere adds noise, not safety, in these short tests. -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+
+    <ProjectReference Include="../../src/MeowQuery.Core/MeowQuery.Core.csproj" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MeowQuery.Cli/MeowQuery.Cli.csproj" />
+    <Project Path="src/MeowQuery.Connectors.PostgreSql/MeowQuery.Connectors.PostgreSql.csproj" />
+    <Project Path="src/MeowQuery.Connectors.SqlServer/MeowQuery.Connectors.SqlServer.csproj" />
+    <Project Path="src/MeowQuery.Core/MeowQuery.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MeowQuery.Core.Tests/MeowQuery.Core.Tests.csproj" />
+    <Project Path="tests/MeowQuery.Protocol.Tests/MeowQuery.Protocol.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -24,6 +24,7 @@
 | v1.0.3 | **Rescoped for one user** (D-21 to D-24). The owner is the only user, part-time. v1.0 is delivered in milestones M1–M3, with M4 (company SQL Server through `integrated`/`ntlm`) gated on network access and a PII check. SQLite, `--demo`, the team pilot and public distribution move to M5 / later. Test databases run in Docker (Kiri). Plan points P1–P6 settled: `Id` rule in FR-1.1, SQLite file creation, FR-2.6 placement, source `Description` cap, large plans, `dbPrincipal` |
 | v1.0.4 | Spike S2 findings in FR-4.1 (SQL Server layer 2): `COMMIT`/`ROLLBACK` inside the user's SQL escape the rolled-back transaction, some `DBCC` and `CHECKPOINT` act outside it, `ApplicationIntent=ReadOnly` does nothing without an AG. Adds the `@@TRANCOUNT` escape check |
 | v1.0.5 | **FR-4.1 escape check fixed:** the transaction id is compared before and after the batch, because `@@TRANCOUNT` alone misses `COMMIT; …; BEGIN TRAN` and flags ordinary errors that roll back (spike S2, second part). **MeowHub re-check** against `fac3957`: a timed-out call is cancelled at the server (O-5 answered on MeowHub's side), the end client's name arrives in `_meta` (O-6 closed, `endClient` in FR-11.2), only likely secrets are ticked Secret on import (R-11 lower). The first real database is a SQL Server one (D-25) |
+| v1.0.6 | Config details settled while building M1.1: `${VAR}` in a DSN's user or password is taken as it is (FR-5.3); an unknown setting is an error (FR-5.4); a flag wins over the other flag's variable (FR-5.1); a config error exits with code 2 (FR-1.4) |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -209,7 +210,7 @@ Each FR has a release tag and **Acceptance Criteria (AC)**.
 ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10).
 
 **FR-1.4 Startup behaviour.**
-- **Config errors fail startup:** schema, references, missing `${VAR}`, `ntlm` on non-Windows. MeowQuery exits non-zero with the reason on stderr.
+- **Config errors fail startup:** schema, references, missing `${VAR}`, `ntlm` on non-Windows. MeowQuery exits with code 2 and the reason on stderr.
 - **Startup never connects to a database** (FR-12, MH-2). Sources connect on first use, and `tools/list` is computed from the config alone.
 - An unreachable database, or failed authentication, is reported when a tool is called: `SOURCE_UNAVAILABLE` with the reason. The next call tries again.
 - `--validate` (FR-7) is the explicit connectivity check.
@@ -429,18 +430,21 @@ Rules for `analyze = true`:
 
 **FR-5.1 Sources of configuration.**
 - `--config <path>` loads a JSON file through `Microsoft.Extensions.Configuration`. No file is auto-discovered, which matches DBHub **[Fact]**.
-- `--dsn <dsn>`, optionally with `--id`, defines a single source with no file. `--dsn` and `--config` cannot be combined.
+- `--dsn <dsn>`, optionally with `--id`, defines a single source with no file. `--dsn` and `--config` cannot be combined. A flag given on the command line wins over the other one's environment variable; the two variables together are an error.
 
 **FR-5.2 Precedence:** CLI flags > env vars (`MEOWQUERY__Section__Key`) > config file > built-in defaults.
 
 **FR-5.3 Interpolation.**
 - `${VAR}` is replaced from the environment in any string value.
 - An unset variable fails startup and names the variable, as in DBHub **[Fact]**.
-- `${VAR:-default}` supplies a default.
+- `${VAR:-default}` supplies a default, also when the variable is set but empty.
+- **In a DSN**, a variable inside the user or password part is taken as it is, whatever characters it holds: don't percent-encode it. The user and the password need a variable each. Text written in the DSN itself, or a variable that holds the whole DSN, is percent-encoded as usual.
+- A raw `ConnectionString` gets the value as it is. Quote it there if it can hold a `;`.
 
 **FR-5.4 Validation.**
 - Everything is validated at startup: schema, enums, ranges, references, name uniqueness, masking rule syntax.
-- All errors are reported together.
+- An unknown setting is an error, so a misspelt `ReadOnly` can't pass unseen. So is an on/off, number or choice setting that is there but empty: an empty `ReadOnly` must not mean `false`. `MEOWQUERY_READONLY` follows the same rule.
+- All errors are reported together. A message shows a value as written in the config, before `${VAR}` is replaced, and never repeats a part of a wrong DSN.
 - `--validate` checks the config and connectivity, then exits non-zero on any error.
 
 **FR-5.5 Example (`meowquery.json`, v1.0):**
@@ -899,7 +903,7 @@ Descriptions are kept short to meet the token budget (G2). The final wording is 
 
 ### 9.1 Solution layout [Proposal]
 ```
-MeowQuery.sln
+MeowQuery.slnx
 ├─ src/
 │  ├─ MeowQuery.Cli/                   # Entry point, CLI, host builder, MCP stdio wiring
 │  ├─ MeowQuery.Core/                  # Config + validation, ToolRegistry, SqlClassifier,
