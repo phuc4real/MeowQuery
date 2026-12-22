@@ -50,7 +50,7 @@
 | # | Question | Needed by |
 |---|---|---|
 | Q1 | **M4 gate:** when can the laptop reach the company SQL Server with an AD account (VPN, office network)? And which database there is confirmed to hold no real PII? Not urgent (owner, 2026-12-21). | When M4 starts |
-| Q2 | **First real use after M1:** the engine is SQL Server (owner, 2026-12-22; D-25). Still open: which dev database, and roughly how large? This is M1's "done when", so it is worth knowing early. | M1.5 |
+| Q2 | ~~**First real use after M1:** which dev database, and roughly how large?~~ **Answered (owner, 2026-12-22):** SQL Server (D-25), a local test database `kiri` on Kiri with fake data (~240k rows) instead of a dev database. See M1.5. | M1.5 |
 
 ## Not in this plan
 
@@ -192,14 +192,18 @@ Done (2026-12-22), on PostgreSQL 13 and 17 in containers with TLS.
 
 - [x] **MeowHub host test** (§10): an SDK 2.4.x client hosts MeowQuery as MeowHub does: its own `Process`, `ClientInfo` "MeowHub", a 30 s call timeout with cancellation, stdin close then 2 s grace then kill, definitions identical across restarts, a password passed as an env var appearing in no output. It also checks PRD O-5 on MeowQuery's side: after the timeout the query is gone from the database.
 - [x] Packed as a local tool (D10): `dotnet pack src/MeowQuery.Cli -c Release -o <folder>`, then `dotnet tool install -g MeowQuery --source <folder>`.
-- [ ] Added to MeowHub as "Local command (stdio)" with the full-path exe and `--config` (MH-1, MH-1a), on the owner's own dev database (Q2).
-- [ ] **M1 done when:** the owner asks Claude Code, through MeowHub, about that database's schema and data, and the calls work. Notes from that use go into this file.
+- [x] Added to MeowHub as "Local command (stdio)" with the full-path exe and `--config` (MH-1, MH-1a), on the owner's own dev database (Q2).
+- [x] **M1 done when:** the owner asks Claude Code, through MeowHub, about that database's schema and data, and the calls work. Notes from that use go into this file.
 
 Host test and package done (2026-12-22).
 - **Host test:** SQL Server and PostgreSQL. The host gives up after 30 s and the query is gone from the server in < 0.3 s. Definitions are the same after a restart, the process ends by itself within the 2 s, and the password is in no output at log level `Trace`.
 - **Package:** portable, without ReadyToRun (D10 changed). A package per platform installs a `meowquery.cmd`, and MeowHub needs an `.exe`. Start-up of the installed tool: median 482 ms, against 367 ms with ReadyToRun.
 - **Found with the installed tool:** SqlClient on Windows times out on `localhost` when the server listens on `127.0.0.1` only; its `IP Address Preference` does not help. In the README.
-- **Waits for the owner:** the database (Q2), the entry in MeowHub, and the first real use.
+
+First real use done (2026-12-22). **M1 is done.**
+- **Database (Q2):** the owner chose a local test database instead of a dev database: SQL Server 2022 in a container on Kiri, database `kiri`, fake shop data (4 schemas, 11 tables, ~240k rows, views, a function, a procedure, a trigger, a sequence, `MS_Description`, and `geography`, `hierarchyid`, JSON, binary and long-text columns). Login `meowquery_ro` with `db_datareader`, `VIEW DEFINITION` and `SHOWPLAN`. Seed script and config kept outside the repo.
+- **Before MeowHub,** with the installed tool 0.1.0: `--validate` connected; `tools/list` gave `execute_sql` (read-only) and `search_objects`; a query through a view and the odd types came back as valid JSON (`<geography: …>`, `<binary:N bytes>`, `<hierarchyid: …>`); `DELETE` gave `READONLY_VIOLATION`; stderr showed only the redacted DSN.
+- **Through MeowHub:** added as "Local command (stdio)" with the full-path `meowquery.exe` and `--config <absolute path>`, only the password in `secretEnv`, a 60 s timeout on `execute_sql` (MH-6), both tools turned on and written to Claude Code. The owner asked Claude Code about the database through MeowHub and the results were correct.
 
 ### M2: `explain_sql`
 
