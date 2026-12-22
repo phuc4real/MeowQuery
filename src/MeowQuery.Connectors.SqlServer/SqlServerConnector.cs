@@ -155,9 +155,98 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
             : "";
     }
 
+    /// <summary>The one column of a result set that holds a plan.</summary>
+    private const string PlanColumn = "Microsoft SQL Server 2005 XML Showplan";
+
+    /// <summary>Spike S3. Estimated: under SHOWPLAN_XML nothing runs, transaction control and SET included. Actual: STATISTICS XML
+    /// sends the statement's rows, then a plan per statement that ran (a trigger's too). Both inside a transaction that is rolled
+    /// back, with the escape check of FR-4.1 after the setting is off again: while it is on, the check's SELECT gives a plan.</summary>
+    public async Task<ExplainResult> ExplainAsync(ExplainRequest request, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var messages = new List<string>();
+        connection.InfoMessage += (_, e) => messages.Add(e.Message);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(defaults.QueryTimeout));
+        var setting = request.Analyze ? "STATISTICS XML" : "SHOWPLAN_XML";
+        var keep = false;
+        SqlTransaction? transaction = null;
+        try
+        {
+            // As in read-only execute_sql: an error must not end the transaction by itself.
+            await using (var setup = new SqlCommand("SET XACT_ABORT OFF", connection)) await setup.ExecuteNonQueryAsync(deadline.Token).ConfigureAwait(false);
+            transaction = (SqlTransaction)await connection.BeginTransactionAsync(deadline.Token).ConfigureAwait(false);
+            var (id, _) = await TransactionAsync(connection, transaction, deadline.Token).ConfigureAwait(false);
+            // SET SHOWPLAN_XML must be alone in its batch.
+            await using (var on = new SqlCommand($"SET {setting} ON", connection, transaction)) await on.ExecuteNonQueryAsync(deadline.Token).ConfigureAwait(false);
+            var plans = new List<string>();
+            SqlException? error = null;
+            try
+            {
+                await using var command = new SqlCommand(Batch(request.Statement), connection, transaction) { CommandTimeout = 0 };
+                await using var reader = await command.ExecuteReaderAsync(deadline.Token).ConfigureAwait(false);
+                do
+                {
+                    // NextResultAsync skips the query's own rows: they are never returned.
+                    if (reader.FieldCount != 1 || reader.GetName(0) != PlanColumn) continue;
+                    while (await reader.ReadAsync(deadline.Token).ConfigureAwait(false)) plans.Add(reader.GetString(0));
+                }
+                while (await reader.NextResultAsync(deadline.Token).ConfigureAwait(false));
+            }
+            catch (SqlException e) when (e.Class < 20 && !Interrupted(e, deadline.Token))
+            {
+                error = e;
+            }
+            // Some errors end the transaction (S3: 262, a trigger's THROW), and then a command can't name it.
+            var live = transaction.Connection is null ? null : transaction;
+            await using (var off = new SqlCommand($"SET {setting} OFF", connection, live)) await off.ExecuteNonQueryAsync(deadline.Token).ConfigureAwait(false);
+            var (now, count) = await TransactionAsync(connection, live, deadline.Token).ConfigureAwait(false);
+            if (now != id && (error is null || count > 0))
+                throw new ToolException(ErrorCodes.ReadOnlyViolation, request.Analyze
+                    ? "The SQL left MeowQuery's transaction, so what it wrote may have been kept. Check the data, and please report this SQL: explain_sql should have refused it."
+                    : "The SQL left MeowQuery's read-only transaction, so it may have written to the database. Check the data, and please report this SQL: explain_sql should have refused it.");
+            if (error is not null) throw new ToolException(ErrorCodes.Execution, Describe(error) + Advice(error, request), error);
+            keep = true;
+            return new ExplainResult("xml", plans, messages);
+        }
+        catch (Exception e) when (e is SqlException or OperationCanceledException or InvalidOperationException && Interrupted(e, deadline.Token))
+        {
+            ct.ThrowIfCancellationRequested();
+            throw new ToolException(ErrorCodes.Timeout, $"The plan took longer than {defaults.QueryTimeout} s and was cancelled.");
+        }
+        catch (SqlException e)
+        {
+            throw e.Class < 20
+                ? new ToolException(ErrorCodes.Execution, Describe(e), e)
+                : new ToolException(ErrorCodes.SourceUnavailable, $"The connection to source '{source.Id}' was lost: {Describe(e)}", e);
+        }
+        finally
+        {
+            try
+            {
+                if (transaction?.Connection is not null && connection.State == ConnectionState.Open) await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is SqlException or InvalidOperationException)
+            {
+                keep = false;
+            }
+            // The pool's reset turns SHOWPLAN off (S3), but after a failure nothing of the session is trusted.
+            if (!keep) SqlConnection.ClearPool(connection);
+        }
+    }
+
+    /// <summary>What to do about a missing permission, which S3 found two of.</summary>
+    private static string Advice(SqlException e, ExplainRequest request) => e.Number switch
+    {
+        262 => " The login needs the SHOWPLAN permission for plans: GRANT SHOWPLAN TO <user> in this database.",
+        229 when !request.Analyze && request.Statement.Tokens.Any(t => t.Is("INSERT") || t.Is("UPDATE") || t.Is("DELETE") || t.Is("MERGE")) =>
+            " A plan of a write needs the right to make that write, even though nothing runs.",
+        _ => "",
+    };
+
     private static async Task RunStatementAsync(SqlConnection connection, SqlTransaction? transaction, SqlStatement statement, ResultFormatter formatter, bool mayStop, CancellationToken ct)
     {
-        await using var command = new SqlCommand(statement.Text, connection, transaction) { CommandTimeout = 0 };
+        await using var command = new SqlCommand(Batch(statement), connection, transaction) { CommandTimeout = 0 };
         var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         var stopped = false;
         try
@@ -190,7 +279,10 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
         }
     }
 
-    private static async Task<(long Id, int Count)> TransactionAsync(SqlConnection connection, SqlTransaction transaction, CancellationToken ct)
+    /// <summary>A statement as the server gets it. The split takes its ';' away, and MERGE must end in one (error 10713).</summary>
+    private static string Batch(SqlStatement statement) => statement.Text + ";";
+
+    private static async Task<(long Id, int Count)> TransactionAsync(SqlConnection connection, SqlTransaction? transaction, CancellationToken ct)
     {
         await using var command = new SqlCommand("SELECT CURRENT_TRANSACTION_ID(), @@TRANCOUNT", connection, transaction);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);

@@ -34,6 +34,17 @@ public static class SqlScript
         return statements;
     }
 
+    /// <summary>The one statement of an explain_sql call (FR-2.5).</summary>
+    /// <exception cref="ToolException">Not exactly one statement, or one that explain_sql doesn't take.</exception>
+    public static SqlStatement ParseExplain(string sql, SqlDialect dialect)
+    {
+        var statements = Parse(sql, dialect, readOnly: false);
+        if (statements.Count > 1)
+            throw new ToolException(ErrorCodes.Validation, $"explain_sql takes exactly one statement, and this SQL has {statements.Count}. Nothing was executed.");
+        ReadOnlyCheck.CheckExplain(statements[0], dialect);
+        return statements[0];
+    }
+
     private static bool HasGoLine(string sql, List<SqlToken> tokens)
     {
         for (var i = 0; i < tokens.Count; i++)

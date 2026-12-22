@@ -115,6 +115,7 @@ public sealed class PostgresDatabase(NpgsqlConnectionStringBuilder settings)
             ["P"] = Settings.Password!, ["MEOWQUERY__Defaults__ConnectionTimeout"] = "5", ["MEOWQUERY__MaxResponseChars"] = $"{maxChars}",
             ["MEOWQUERY__Tools__0__Name"] = "execute_sql", ["MEOWQUERY__Tools__0__Source"] = "pg", ["MEOWQUERY__Tools__0__ReadOnly"] = $"{readOnly}",
             ["MEOWQUERY__Tools__1__Name"] = "search_objects", ["MEOWQUERY__Tools__1__Source"] = "pg",
+            ["MEOWQUERY__Tools__2__Name"] = "explain_sql", ["MEOWQUERY__Tools__2__Source"] = "pg", ["MEOWQUERY__Tools__2__ReadOnly"] = $"{readOnly}",
         };
         var dsn = $"postgres://{Settings.Username}:${{P}}@{Settings.Host}:{Settings.Port}/{Settings.Database}?{query}".TrimEnd('?');
         var result = ConfigLoader.Load(new ConfigInput(env, Dsn: dsn, Id: "pg", MaxRows: maxRows, QueryTimeout: timeout));
@@ -131,6 +132,9 @@ public sealed class PostgresDatabase(NpgsqlConnectionStringBuilder settings)
 
     public Task<JsonElement> SqlAsync(string sql, bool readOnly = false, int maxRows = 400, int timeout = 40, CancellationToken ct = default) =>
         CallAsync(Config(maxRows, timeout, readOnly: readOnly), ToolKind.ExecuteSql, new { sql }, ct);
+
+    public Task<JsonElement> ExplainAsync(string sql, bool analyze = false, bool readOnly = false, int timeout = 40, int maxChars = 80_000) =>
+        CallAsync(Config(timeout: timeout, maxChars: maxChars, readOnly: readOnly), ToolKind.ExplainSql, new { sql, analyze });
 
     /// <summary>Read-only mode with the classifier left out: layer 2 alone.</summary>
     public Task<JsonElement> Layer2Async(string sql)

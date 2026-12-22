@@ -108,5 +108,15 @@ public sealed class SqlServerSearchTests(SqlServerFixture server) : IAsyncLifeti
         Assert.Equal(1, full.Data().GetProperty("objects")[0].GetProperty("row_count").GetInt64());
         Assert.Equal("[[1]]", (await reader.SqlAsync("SELECT id FROM shop.Orders", readOnly: true)).Rows());
         Assert.Equal("EXECUTION_ERROR", (await reader.SqlAsync("DELETE shop.Orders")).Code());
+
+        // Plans need SHOWPLAN, and a plan of a write the right to write (spike S3).
+        var noShowplan = await reader.ExplainAsync("SELECT * FROM t", readOnly: true);
+        Assert.Equal("EXECUTION_ERROR", noShowplan.Code());
+        Assert.Contains("GRANT SHOWPLAN", noShowplan.Error());
+        await SqlServerFixture.RunAsync(_db.ConnectionString, $"GRANT SHOWPLAN TO {login}");
+        Assert.StartsWith("<ShowPlanXML", (await reader.ExplainAsync("SELECT * FROM t", readOnly: true)).Data().GetProperty("plan").GetString());
+        var write = await reader.ExplainAsync("UPDATE t SET v = 1", readOnly: true);
+        Assert.Equal("EXECUTION_ERROR", write.Code());
+        Assert.Contains("needs the right to make that write", write.Error());
     }
 }

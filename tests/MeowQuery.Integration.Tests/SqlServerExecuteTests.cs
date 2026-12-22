@@ -25,6 +25,14 @@ public sealed class SqlServerExecuteTests(SqlServerFixture server, ITestOutputHe
     }
 
     [Fact]
+    public async Task A_merge_runs_although_the_split_takes_its_semicolon()
+    {
+        var answer = await _db.SqlAsync("MERGE t USING u ON t.id = u.id WHEN MATCHED THEN UPDATE SET v = 70; SELECT v FROM t WHERE id = 1");
+        Assert.Equal(1, answer.Statement().GetProperty("count").GetInt32());
+        Assert.Equal("[[70]]", answer.Rows(1));
+    }
+
+    [Fact]
     public async Task Variables_and_transactions_live_through_a_call()
     {
         Assert.Equal("[[7]]", (await _db.SqlAsync("SET NOCOUNT ON; DECLARE @x int = 7; SELECT @x")).Rows(1));

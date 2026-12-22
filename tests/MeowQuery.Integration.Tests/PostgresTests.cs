@@ -324,6 +324,11 @@ public abstract class PostgresTests(PostgresFixture server, ITestOutputHelper ou
         Assert.Contains("\"columns\":[{\"name\":\"id\"", await ObjectsAsync(new { object_type = "table", pattern = "t", detail_level = "full" }, reader));
         Assert.Equal("[[3]]", (await reader.SqlAsync("SELECT count(*) FROM t", readOnly: true)).Rows());
         Assert.Contains("permission denied", (await reader.SqlAsync("DELETE FROM t")).Error());
+        // A plan of a write needs the right to write (spike S3).
+        Assert.Equal(JsonValueKind.Array, (await reader.ExplainAsync("SELECT * FROM t", readOnly: true)).Data().GetProperty("plan").ValueKind);
+        var write = await reader.ExplainAsync("UPDATE t SET v = 1", readOnly: true);
+        Assert.Equal("EXECUTION_ERROR", write.Code());
+        Assert.Contains("needs the right to make that write", write.Error());
     }
 
     // ---- Connections

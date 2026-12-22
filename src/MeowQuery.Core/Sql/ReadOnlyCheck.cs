@@ -121,6 +121,57 @@ internal static class ReadOnlyCheck
         }
     }
 
+    private static readonly HashSet<string> ExplainStarts = Words("SELECT WITH INSERT UPDATE DELETE MERGE");
+
+    /// <summary>What a statement of <see cref="ExplainStarts"/> may hold. Under SHOWPLAN nothing runs (spike S3), but analyze runs the
+    /// statement for real in a transaction that is rolled back, and T-SQL needs no ';' before the next statement: none may end that
+    /// transaction (COMMIT, EXEC of SQL that does), or act outside it (DBCC, CHECKPOINT, OPENROWSET). Another write inside it is
+    /// rolled back with the rest.</summary>
+    private static readonly HashSet<string> SetWord = Words("SET");
+
+    private static readonly HashSet<string> TSqlExplainRefused = [.. TSqlRefused.Except(Words("INSERT UPDATE DELETE MERGE INTO SET"))];
+
+    /// <summary>Exactly one statement that explain_sql takes (FR-2.5): <c>SELECT</c>, <c>WITH</c>, <c>INSERT</c>, <c>UPDATE</c>,
+    /// <c>DELETE</c> or <c>MERGE</c>, for estimated and actual plans alike. Writes are allowed: the connector keeps them from
+    /// running, or rolls them back.</summary>
+    public static void CheckExplain(SqlStatement statement, SqlDialect dialect)
+    {
+        foreach (var token in statement.Tokens)
+            if (token.Glued)
+                throw new ToolException(ErrorCodes.Validation, $"Put a space after the number in '{Short(token.Text)}'. It can be read in more than one way.");
+        var tokens = statement.Tokens;
+        var start = FirstWord(tokens);
+        if (Match(start, ExplainStarts) is null) throw NotExplainable(start.Text);
+        if (dialect.IsTSql)
+        {
+            var updates = false;
+            for (var i = 0; i < tokens.Count; i++)
+            {
+                updates |= tokens[i].Is("UPDATE");
+                var word = Match(tokens[i], TSqlExplainRefused);
+                // SET belongs to an UPDATE, of its own or in a MERGE. Anywhere else it starts a statement of its own.
+                if (word is null && !updates && Match(tokens[i], SetWord) is not null) word = "SET";
+                if (word is null) continue;
+                if (word == "USE" && ((Next(1).Is("HINT") && Next(2).IsSymbol('(')) || (Next(1).Is("PLAN") && Next(2).Kind == SqlTokenKind.String) || (Next(1).Is("PLAN") && Next(2).Is("N")))) continue;
+                throw NotExplainable(word);
+
+                SqlToken Next(int n) => i + n < tokens.Count ? tokens[i + n] : default;
+            }
+            return;
+        }
+        for (var i = 0; i + 2 < tokens.Count; i++)
+            if (tokens[i].Is("U") && tokens[i + 1].IsSymbol('&') && tokens[i + 2].Kind == SqlTokenKind.QuotedName) throw NotExplainable("U&\"…\"");
+        // Functions that act outside the transaction. nextval is left: a sequence that moves is one of the documented side effects,
+        // and a serial column calls it anyway.
+        for (var i = 0; i + 1 < tokens.Count; i++)
+            if (tokens[i + 1].IsSymbol('(') && NameOf(tokens[i]) is { } name && name != "NEXTVAL"
+                && (PostgresFunctions.Contains(name) || PostgresFunctionPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal))))
+                throw NotExplainable(name.ToLowerInvariant() + "()");
+    }
+
+    private static ToolException NotExplainable(string what) =>
+        new(ErrorCodes.Validation, $"explain_sql takes one SELECT, WITH, INSERT, UPDATE, DELETE or MERGE statement, and '{Short(what)}' is not allowed in it. Nothing was executed.");
+
     /// <summary>The first token, past any '(' as in (SELECT 1) UNION ….</summary>
     private static SqlToken FirstWord(IReadOnlyList<SqlToken> tokens) => tokens.SkipWhile(t => t.IsSymbol('(')).DefaultIfEmpty(tokens[0]).First();
 

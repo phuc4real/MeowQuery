@@ -145,6 +145,72 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
             : "";
     }
 
+    /// <summary>Spike S3. Estimated: EXPLAIN in a READ ONLY transaction, which runs nothing and still takes a plan of a write.
+    /// Actual: EXPLAIN ANALYZE in a read-write one that is rolled back; it returns no rows of the query.</summary>
+    public async Task<ExplainResult> ExplainAsync(ExplainRequest request, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        var messages = new List<string>();
+        connection.Notice += (_, e) => messages.Add(e.Notice.MessageText);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(defaults.QueryTimeout));
+        var watch = Stopwatch.StartNew();
+        var sql = (request.Analyze ? "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " : "EXPLAIN (FORMAT JSON) ") + request.Statement.Text;
+        var keep = false;
+        try
+        {
+            await RunCommandAsync(connection, request.Analyze ? "BEGIN" : "BEGIN TRANSACTION READ ONLY", deadline.Token).ConfigureAwait(false);
+            var plans = new List<string>();
+            try
+            {
+                await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = 0, AllResultTypesAreUnknown = true };
+                await using var reader = await command.ExecuteReaderAsync(deadline.Token).ConfigureAwait(false);
+                while (await reader.ReadAsync(deadline.Token).ConfigureAwait(false)) plans.Add(reader.GetString(0));
+            }
+            finally
+            {
+                // After an error too, when the session is still there, so that it can go back to the pool.
+                if (connection.State == ConnectionState.Open && !deadline.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await using var batch = new NpgsqlBatch(connection) { Timeout = 0, BatchCommands = { new("ROLLBACK"), new("SELECT pg_catalog.pg_advisory_unlock_all()") } };
+                        await batch.ExecuteNonQueryAsync(deadline.Token).ConfigureAwait(false);
+                        keep = true;
+                    }
+                    catch (Exception e) when (e is NpgsqlException or OperationCanceledException)
+                    {
+                        // The error that brought us here is the one to report.
+                    }
+                }
+            }
+            return new ExplainResult("json", plans, messages);
+        }
+        catch (Exception e) when (e is OperationCanceledException || deadline.IsCancellationRequested
+            || e is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled } && watch.Elapsed.TotalSeconds >= defaults.QueryTimeout)
+        {
+            ct.ThrowIfCancellationRequested();
+            throw new ToolException(ErrorCodes.Timeout, $"The plan took longer than {defaults.QueryTimeout} s and was cancelled.");
+        }
+        catch (PostgresException e) when (!IsFatal(e))
+        {
+            // Npgsql itself closes the connection after some errors, such as a $1 with no value (S3).
+            var advice = e.SqlState == PostgresErrorCodes.InsufficientPrivilege && !request.Analyze
+                && request.Statement.Tokens.Any(t => t.Is("INSERT") || t.Is("UPDATE") || t.Is("DELETE") || t.Is("MERGE"))
+                ? " A plan of a write needs the right to make that write, even though nothing runs."
+                : "";
+            throw new ToolException(ErrorCodes.Execution, Describe(e, sql) + advice, e);
+        }
+        catch (NpgsqlException e)
+        {
+            throw new ToolException(ErrorCodes.SourceUnavailable, $"The connection to source '{source.Id}' was lost: {Describe(e)}", e);
+        }
+        finally
+        {
+            if (!keep) NpgsqlConnection.ClearPool(connection);
+        }
+    }
+
     private static async Task RunCommandAsync(NpgsqlConnection connection, string sql, CancellationToken ct)
     {
         await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = 0 };

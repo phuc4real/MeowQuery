@@ -2,9 +2,17 @@
 
 A local MCP server (stdio) that lets a coding agent read a database's schema, run queries and see execution plans. C# / .NET 10, for SQL Server and PostgreSQL.
 
-**Status: in development.** `execute_sql` and `search_objects` work on SQL Server (`sql` auth) and PostgreSQL 13 or later. `explain_sql`, masking and the audit log are not built yet. See `plan.md` for progress and `product.md` for the requirements.
+**Status: in development.** `execute_sql`, `search_objects` and `explain_sql` work on SQL Server (`sql` auth) and PostgreSQL 13 or later. Masking and the audit log are not built yet. See `plan.md` for progress and `product.md` for the requirements.
 
 Read-only mode (`--readonly`) is a guardrail, not a permission boundary. Use a login that can only read where it matters.
+
+## Execution plans
+
+`explain_sql` takes one `SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE` or `MERGE` statement. By default it returns the estimated plan, and nothing runs: SQL Server's `SET SHOWPLAN_XML ON` (XML) or PostgreSQL's `EXPLAIN (FORMAT JSON)` (JSON), inside a read-only transaction.
+
+- **SQL Server needs the SHOWPLAN permission:** `GRANT SHOWPLAN TO <user>` in the database.
+- **A plan of a write needs the right to make that write**, on both engines, even though nothing runs. A login that can only read gets plans of `SELECT` only.
+- **`analyze: true`** runs the statement in a transaction that is always rolled back, and returns the actual plan. It is offered only on a tool that is not read-only. Rows are never returned. Not everything is undone: identity and sequence values are used up, and anything a trigger or function does outside the transaction stays.
 
 The integration tests need Docker. The tests run one project at a time, because one of them measures the start-up time.
 
