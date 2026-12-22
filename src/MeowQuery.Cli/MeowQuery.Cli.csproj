@@ -4,8 +4,16 @@
     <AssemblyName>meowquery</AssemblyName>
     <RootNamespace>MeowQuery.Cli</RootNamespace>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>meowquery</ToolCommandName>
+    <PackageId>MeowQuery</PackageId>
+    <!-- No RuntimeIdentifier: such a package installs a meowquery.cmd, and a host needs an .exe. -->
+    <Description>MCP server (stdio) for SQL Server and PostgreSQL.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="ModelContextProtocol" />
     <PackageReference Include="System.CommandLine" />

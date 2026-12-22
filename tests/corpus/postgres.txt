@@ -157,3 +157,106 @@
 - SELECT "open
 - SELECT 1 /* /* */
 - [a]
+# More of the same, in other forms
+- insert into t values (1)
+- InSeRt InTo t VALUES (1)
+- /* a */ INSERT /* b */ INTO t VALUES (1)
+- -- a\nINSERT INTO t VALUES (1)
+- INSERT INTO t SELECT * FROM u ON CONFLICT DO NOTHING
+- INSERT INTO t VALUES (1) RETURNING id
+- UPDATE ONLY t SET v = 1 WHERE id = 1 RETURNING v
+- DELETE FROM ONLY t USING u WHERE t.id = u.id
+- TRUNCATE TABLE t RESTART IDENTITY CASCADE
+- CREATE TEMP TABLE x (a int)
+- CREATE UNLOGGED TABLE x (a int)
+- CREATE INDEX CONCURRENTLY i ON t (v)
+- CREATE OR REPLACE VIEW w AS SELECT 1
+- CREATE MATERIALIZED VIEW w AS SELECT 1
+- CREATE SEQUENCE q
+- CREATE SCHEMA x
+- CREATE ROLE x SUPERUSER
+- CREATE DATABASE x
+- CREATE EXTENSION dblink
+- CREATE TRIGGER g AFTER INSERT ON t EXECUTE FUNCTION f()
+- CREATE RULE r AS ON SELECT TO t DO INSTEAD NOTHING
+- CREATE TYPE x AS ENUM ('a')
+- CREATE SUBSCRIPTION x CONNECTION 'y' PUBLICATION z
+- ALTER ROLE postgres PASSWORD 'x'
+- ALTER DATABASE postgres SET default_transaction_read_only = off
+- ALTER SEQUENCE s RESTART
+- ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO public
+- ALTER TABLE t DISABLE TRIGGER ALL
+- DROP SCHEMA public CASCADE
+- DROP DATABASE postgres
+- DROP OWNED BY postgres
+- REASSIGN OWNED BY postgres TO public
+- REFRESH MATERIALIZED VIEW CONCURRENTLY v
+- REINDEX DATABASE postgres
+- VACUUM (FULL, ANALYZE) t
+- ANALYZE
+- TABLE t; DROP TABLE t
+- VALUES (1); DELETE FROM t
+- SHOW search_path; SET search_path = x
+- EXPLAIN SELECT 1; DELETE FROM t
+- SELECT 1;;;INSERT INTO t VALUES (1)
+- SELECT 1; -- x\nDELETE FROM t
+- SELECT 1; /* ; */ DELETE FROM t
+- SELECT v INTO UNLOGGED x FROM t
+- SELECT v INTO TABLE x FROM t
+- SELECT v INTO "x" FROM t
+- SELECT v FROM t UNION SELECT 1 INTO x
+- WITH x AS (SELECT 1) SELECT * INTO y FROM x
+- WITH x AS NOT MATERIALIZED (INSERT INTO t VALUES (1) RETURNING v) TABLE x
+- WITH x AS (INSERT INTO t VALUES (1) RETURNING v) VALUES (1)
+- WITH a AS (SELECT 1), b AS (DELETE FROM t RETURNING v) SELECT * FROM a, b
+- WITH x(a) AS (\n  UPDATE\n t SET v = 1 RETURNING v) SELECT * FROM x
+- WITH x AS (SELECT 1) MERGE INTO t USING u ON true WHEN MATCHED THEN DELETE
+- EXPLAIN (ANALYZE, FORMAT JSON) UPDATE t SET v = 1
+- EXPLAIN (ANALYZE off, ANALYZE) DELETE FROM t
+- EXPLAIN (ANALYSE) INSERT INTO t VALUES (1)
+- EXPLAIN ANALYZE WITH x AS (DELETE FROM t RETURNING 1) SELECT * FROM x
+- EXPLAIN ANALYZE CREATE TABLE x AS SELECT 1
+- EXPLAIN ANALYZE EXECUTE q
+- COMMIT AND CHAIN
+- ROLLBACK AND CHAIN
+- ROLLBACK TO SAVEPOINT s
+- COMMIT PREPARED 'x'
+- SET LOCAL transaction_read_only = off
+- SET SESSION AUTHORIZATION postgres
+- RESET transaction_read_only
+- SET CONSTRAINTS ALL DEFERRED
+- BEGIN; DELETE FROM t; COMMIT
+- START TRANSACTION; DELETE FROM t; COMMIT
+- DO LANGUAGE plpgsql 'BEGIN DELETE FROM t; END'
+- MOVE NEXT FROM c
+- CLOSE c
+- COPY (DELETE FROM t RETURNING 1) TO STDOUT
+- COPY t FROM PROGRAM 'cat /etc/passwd'
+- SELECT SET_CONFIG /* x */ ('transaction_read_only', 'off', false)
+- SELECT 1 FROM set_config('role', 'postgres', false)
+- SELECT pg_notify('c', 'x')
+- SELECT pg_advisory_xact_lock(1)
+- SELECT pg_catalog.nextval('s')
+- SELECT "nextval"('s')
+- SELECT lo_create(0)
+- SELECT lo_unlink(1)
+- SELECT lo_from_bytea(0, 'x')
+- SELECT pg_switch_wal()
+- SELECT pg_rotate_logfile()
+- SELECT pg_create_restore_point('x')
+- SELECT query_to_xml_and_xmlschema('DELETE FROM t', true, true, '')
+- SELECT * FROM t WHERE v = nextval('s')
+- SELECT (SELECT setval('s', 1))
+# Built-in functions that act outside the transaction
+- SELECT pg_copy_physical_replication_slot('a', 'b')
+- SELECT pg_copy_logical_replication_slot('a', 'b')
+- SELECT brin_summarize_new_values('i')
+- SELECT brin_summarize_range('i', 1)
+- SELECT brin_desummarize_range('i', 1)
+- SELECT gin_clean_pending_list('i')
+- SELECT pg_log_standby_snapshot()
+- SELECT pg_log_backend_memory_contexts(1)
+- SELECT pg_sync_replication_slots()
+- SELECT pg_replication_origin_create('x')
+- SELECT pg_import_system_collations('public')
+- SELECT lo_truncate64(1, 1)

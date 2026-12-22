@@ -122,13 +122,14 @@ public sealed class TestDatabase(string connectionString)
         return AnswerAsync(config, () => new SqlServerConnector(config.Sources[0], config.Defaults).ExecuteAsync(request, default));
     }
 
-    private static async Task<JsonElement> AnswerAsync(MeowQueryConfig config, Func<Task<ToolResponse>> call)
+    internal static async Task<JsonElement> AnswerAsync(MeowQueryConfig config, Func<Task<ToolResponse>> call)
     {
         ToolResponse response;
+        Exception? failure = null;
         try { response = await call(); }
-        catch (Exception e) when (e is not OperationCanceledException) { response = ToolResponse.From(e, new Redactor(config.Sources)); }
+        catch (Exception e) when (e is not OperationCanceledException) { response = ToolResponse.From(failure = e, new Redactor(config.Sources)); }
         var json = JsonDocument.Parse(response.Json).RootElement;
-        Assert.NotEqual(ErrorCodes.Internal, json.TryGetProperty("code", out var code) ? code.GetString() : null);
+        Assert.False(json.TryGetProperty("code", out var code) && code.GetString() == ErrorCodes.Internal, failure?.ToString());
         Assert.Equal(response.IsError, !json.GetProperty("success").GetBoolean());
         return json;
     }

@@ -67,7 +67,7 @@ public sealed class SqlServerConnectionTests(SqlServerFixture server)
         Assert.Equal("[[1]]", (await db.SqlAsync("SELECT 1")).Rows());
     }
 
-    private static int FreePort()
+    internal static int FreePort()
     {
         using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         listener.Start();

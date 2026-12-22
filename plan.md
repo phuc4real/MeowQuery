@@ -1,9 +1,9 @@
 # Plan: MeowQuery v1.0 (Personal)
 
-> Builds v1.0 of `product.md` (PRD v1.0.8): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
+> Builds v1.0 of `product.md` (PRD v1.0.9): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1.1 to M1.3 done (2026-12-22).
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1.1 to M1.4 done, and M1.5 up to the first real use (2026-12-22).
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -43,7 +43,7 @@
 | D7 | Token gate | `Microsoft.ML.Tokenizers` with the `cl100k_base` data package (MIT), in a test that counts the `tools/list` JSON for one source. G2 names cl100k_base. |
 | D8 | SQL lexer | Hand-written, one lexer with per-dialect rules (A-7): strings (`'…'`, `N'…'`, `E'…'`), quoted identifiers (`"…"`, `[…]`), comments (`--`, `/* */`, nested on PostgreSQL), PostgreSQL `$tag$`. T-SQL and PostgreSQL rules in M1; SQLite rules in M5. |
 | D9 | CI | GitHub Actions on `ubuntu-latest` only: build, every test with SQL Server and PostgreSQL containers, token gate, license check, `dotnet list package --vulnerable`. A Windows job comes back with the team pilot (§5.1). Windows-only behaviour (`ntlm`) is tested by hand on the owner's machine in M4. |
-| D10 | Packaging | A .NET tool package (id `MeowQuery`, command `meowquery`, ReadyToRun), packed into a local folder feed and installed with `dotnet tool install -g --add-source`. MeowHub's entry points at the installed `meowquery.exe` (MH-1). No NuGet publishing in v1.0. |
+| D10 | Packaging | A .NET tool package (id `MeowQuery`, command `meowquery`, portable: see M1.5), packed into a local folder feed and installed with `dotnet tool install -g --add-source`. MeowHub's entry points at the installed `meowquery.exe` (MH-1). No NuGet publishing in v1.0. |
 
 ## Questions for the owner
 
@@ -170,19 +170,36 @@ Done (2026-12-22). 646 tests pass on Windows, against SQL Server 2022 in a conta
 
 ### M1.4: PostgreSQL
 
-- [ ] Npgsql's own SQL rewriting is turned off (`Npgsql.EnableSqlRewriting`): it cuts statements with a lexer of its own, which reads some strings differently from the server. `standard_conforming_strings` is set to `on` for each connection, since the lexer relies on it.
-- [ ] Cells read by type: `numeric` beyond .NET's decimal and `NaN`, `interval` with months, arrays with `NULL`, dates before Christ, `timetz` (gets a made-up date today), and `infinity` (shown as year 9999 today).
-- [ ] Connector on `Npgsql`: `postgres://` and `postgresql://`; the four `sslmode` values (FR-1.2); `sslrootcert`; `search_path`.
-- [ ] Layer 2: `BEGIN TRANSACTION READ ONLY` per execution; `SET LOCAL statement_timeout` (FR-4.3). `NOTICE`s go into `messages`.
-- [ ] `search_objects`: `pg_catalog`, `obj_description` / `col_description`, `reltuples`.
-- [ ] Corpus: ≥ 200 PostgreSQL cases, including `$tag$` and nested comments.
+- [x] Npgsql's own SQL rewriting is turned off (`Npgsql.EnableSqlRewriting`): it cuts statements with a lexer of its own, which reads some strings differently from the server. `standard_conforming_strings` is set to `on` for each connection, since the lexer relies on it.
+- [x] Cells read by type: `numeric` beyond .NET's decimal and `NaN`, `interval` with months, arrays with `NULL`, dates before Christ, `timetz` (gets a made-up date today), and `infinity` (shown as year 9999 today).
+- [x] Connector on `Npgsql`: `postgres://` and `postgresql://`; the four `sslmode` values (FR-1.2); `sslrootcert`; `search_path`.
+- [x] Layer 2: `BEGIN TRANSACTION READ ONLY` per statement; `statement_timeout` for the session (FR-4.3). `NOTICE`s go into `messages`.
+- [x] `search_objects`: `pg_catalog`, `obj_description` / `col_description`, `reltuples`.
+- [x] Corpus: ≥ 200 PostgreSQL cases, including `$tag$` and nested comments.
 - Tests: M1.3's list on PostgreSQL 13 and 17; each `sslmode` against a container with TLS turned on; cancellation seen in `pg_stat_activity`.
+
+Done (2026-12-22), on PostgreSQL 13 and 17 in containers with TLS.
+- **Corpus:** 225 refused cases, each called as a read-only tool; nothing in the database changed. **Layer 2 alone** (classifier left out) stopped every write tried, including `COMMIT; …`, `SET TRANSACTION READ WRITE; …`, a function that writes and a `DO` block.
+- **TLS:** the four `sslmode` values with the right CA, another CA, none, a missing file, and a host name that isn't in the certificate.
+- **Cancelling** a call ends its query on the server in < 0.2 s. A server that ended the pool's idle sessions, as a restart does, goes unnoticed by the next call.
+- **Found:** Npgsql resets a pooled connection only when it is used again, so locks would stay; the rule of M1.3 (a call that writes closes its connection) covers it. After some errors, such as a `$1` with no value, Npgsql closes the connection itself.
+- **Review (Tanya):** 5 blockers in M1.4, each reproduced by a test and fixed. A `SELECT` that writes through a view or an operator was undone at the row limit, with `success: true`. With the server's warnings off, a committed transaction was reported as rolled back. Arrays of a type made after the first connection came as text. PostgreSQL 13 gave `row_count` 0 for a table never analyzed. The tests ran with Npgsql's SQL rewriting on.
+- **A gap from M1.2**, found by the same review: built-in functions that act outside a read-only transaction, such as `pg_copy_physical_replication_slot`. The list was compared with all volatile built-in functions of 13 and 17.
+- **Not supported:** PgBouncer in transaction mode, since the settings of a call belong to its session.
+- **Not tested:** client certificates, `.pgpass`, managed services (Azure, RDS).
 
 ### M1.5: MeowHub and first real use
 
-- [ ] **MeowHub host test** (§10): an SDK 2.4.x client hosts MeowQuery as MeowHub does: its own `Process`, `ClientInfo` "MeowHub", a 30 s call timeout with cancellation, stdin close then 2 s grace then kill, definitions identical across restarts, a password passed as an env var appearing in no output. It also checks PRD O-5 on MeowQuery's side: after the timeout the query is gone from the database.
-- [ ] Packed as a local tool (D10) and added to MeowHub as "Local command (stdio)" with the full-path exe and `--config` (MH-1, MH-1a), on the owner's own dev database (Q2).
+- [x] **MeowHub host test** (§10): an SDK 2.4.x client hosts MeowQuery as MeowHub does: its own `Process`, `ClientInfo` "MeowHub", a 30 s call timeout with cancellation, stdin close then 2 s grace then kill, definitions identical across restarts, a password passed as an env var appearing in no output. It also checks PRD O-5 on MeowQuery's side: after the timeout the query is gone from the database.
+- [x] Packed as a local tool (D10): `dotnet pack src/MeowQuery.Cli -c Release -o <folder>`, then `dotnet tool install -g MeowQuery --source <folder>`.
+- [ ] Added to MeowHub as "Local command (stdio)" with the full-path exe and `--config` (MH-1, MH-1a), on the owner's own dev database (Q2).
 - [ ] **M1 done when:** the owner asks Claude Code, through MeowHub, about that database's schema and data, and the calls work. Notes from that use go into this file.
+
+Host test and package done (2026-12-22).
+- **Host test:** SQL Server and PostgreSQL. The host gives up after 30 s and the query is gone from the server in < 0.3 s. Definitions are the same after a restart, the process ends by itself within the 2 s, and the password is in no output at log level `Trace`.
+- **Package:** portable, without ReadyToRun (D10 changed). A package per platform installs a `meowquery.cmd`, and MeowHub needs an `.exe`. Start-up of the installed tool: median 482 ms, against 367 ms with ReadyToRun.
+- **Found with the installed tool:** SqlClient on Windows times out on `localhost` when the server listens on `127.0.0.1` only; its `IP Address Preference` does not help. In the README.
+- **Waits for the owner:** the database (Q2), the entry in MeowHub, and the first real use.
 
 ### M2: `explain_sql`
 

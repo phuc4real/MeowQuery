@@ -27,6 +27,7 @@
 | v1.0.6 | Config details settled while building M1.1: `${VAR}` in a DSN's user or password is taken as it is (FR-5.3); an unknown setting is an error (FR-5.4); a flag wins over the other flag's variable (FR-5.1); a config error exits with code 2 (FR-1.4) |
 | v1.0.7 | Read-only classifier settled while building M1.2, checked against real servers (FR-4.1): SQL Server's help procedures by exact name instead of `sp_help*`, which let a user's own `sp_help_mine` write; refused words count anywhere in T-SQL, which needs no `;`; a list of refused PostgreSQL functions. Statement splitting and result details (FR-2.3, FR-4.4). Until masking is built, `Masking.Enabled: true` refuses to start (FR-10.4) |
 | v1.0.8 | Settled while building M1.3 (SQL Server): the escape check runs after each statement (FR-4.1); a statement that writes, or that runs in an open transaction, is not cancelled at the row limit (FR-4.2); row counts from `sys.partitions`, which a read-only login can read, and the exact `search_objects` shapes (FR-2.4); one time limit for the whole call (FR-4.3); an open transaction is rolled back at the end of a call (FR-2.3); `--validate` exits with 1 when a source can't be reached (FR-7) |
+| v1.0.9 | Settled while building M1.4 (PostgreSQL): on a read-only tool each statement has its own `READ ONLY` transaction (FR-4.1); a `SELECT` that writes through a function is not cancelled at the row limit (FR-4.2); the server-side time limit is set for the session (FR-4.3); values come as the server writes them (FR-4.4); `sslrootcert` is always checked, GSS encryption is off (FR-1.2); extensions' objects are left out of `search_objects` (FR-2.4); no `COPY` to or from the client (FR-2.3) |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -204,6 +205,11 @@ Each FR has a release tag and **Acceptance Criteria (AC)**.
 | PostgreSQL | `postgres://user:pass@host:5432/db?sslmode=verify-full&sslrootcert=/path/ca.pem&search_path=app` | `postgresql://` also accepted. `sslmode`: `disable`, `require`, `verify-ca`, `verify-full` |
 | SQLite | `sqlite:///C:/data/app.db`, `sqlite:///./rel.db`, `sqlite:///:memory:` | Relative paths resolve against the config file directory, or the CWD when there is no config file. Under MeowHub the CWD defaults to `%USERPROFILE%` (FR-12.1), so use an absolute path with `--dsn` |
 
+PostgreSQL details:
+- `sslrootcert` with `sslmode=require`, or with no `sslmode`, checks the certificate as `verify-ca` does. This is how `libpq` treats `require`; Npgsql alone would ignore the file.
+- Without `sslmode` and `sslrootcert`, TLS is used when the server offers it, unchecked.
+- GSS encryption is off, because Npgsql would try it before TLS and skip the certificate check. A raw `ConnectionString` can turn it on.
+
 **FR-1.3 Drivers:**
 - SQL Server: `Microsoft.Data.SqlClient`.
 - PostgreSQL: `Npgsql`.
@@ -273,6 +279,7 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 - Runs one or more `;`-separated statements in order. Splitting uses an engine-aware lexer that respects strings, `[brackets]`, `"identifiers"`, comments, and PostgreSQL `$tag$` quoting.
 - **SQL Server exceptions to the `;` split:** a `BEGIN … END` block, a module's body (`CREATE PROCEDURE …`), `IF …; ELSE …`, and everything from a `DECLARE` on stay one statement, because a cut would change or break them. PostgreSQL's `BEGIN ATOMIC … END` body also stays whole.
 - Returns one result entry per statement: `columns`, `rows`, `count` (rows returned or affected), and `truncated`.
+- PostgreSQL `COPY` from `STDIN` or to `STDOUT` is an `EXECUTION_ERROR`: there is no stream to the client.
 - SQL Server `PRINT` / info messages and PostgreSQL `NOTICE`s are returned in `messages`.
 - Duplicate column names get the suffixes `_1`, `_2`, as in DBHub **[Fact]**: the first keeps its name. A column without a name is `column_<position>`.
 - `BEGIN` / `COMMIT` / `ROLLBACK` are allowed only on tools that are not read-only. A transaction still open at the end of the call is rolled back, and `messages` says so.
@@ -300,6 +307,7 @@ Output by detail level:
 That is for tables and views; a view's `row_count` is `null`. The others:
 - `schema` has no `schema` field. Schemas, procedures and functions add only `comment`.
 - `column` and `index` also have `table`. From `summary` on they add the fields listed above for one column or index.
+- On PostgreSQL, objects that belong to an extension are left out. A table never analyzed has `row_count` `null`. An identity column says so in `default`. An index on an expression shows the expression in `columns`.
 - The envelope is `{source_id, objects, count, truncated}`, with `truncated_reason` `limit` or `size`.
 
 | Engine | Catalogs | Comments | Row-count estimate |
@@ -393,14 +401,14 @@ Rules for `analyze = true`:
     - `COPY … FROM`, `ATTACH`, `VACUUM`.
     - All DDL, DML and DCL.
     - SQL Server: `OPENROWSET`, `OPENQUERY`, `OPENDATASOURCE`, `NEXT VALUE FOR`.
-    - PostgreSQL: calls to functions that act outside the transaction or run SQL held in a string (`set_config`, `pg_terminate_backend`, `dblink…`, `lo_export`, `nextval`, `query_to_xml`, `ts_stat`…). This list is best effort. Names written as `U&"…"` are refused, since their escapes could spell any of these.
+    - PostgreSQL: calls to functions that act outside the transaction or run SQL held in a string (`set_config`, `pg_terminate_backend`, `dblink…`, `lo_export`, `nextval`, `query_to_xml`, `ts_stat`, `pg_copy_…_replication_slot`…). This list is best effort. Names written as `U&"…"` are refused, since their escapes could spell any of these.
     - PostgreSQL: in a statement with `WITH`, a column called `insert`, `update`, `delete` or `merge` needs quotes when a word follows it.
   - **T-SQL needs no `;` between statements** (`SELECT 1 DELETE t` is two), so a refused reserved word is refused wherever it stands outside quotes, strings and comments. A number that runs into a word (`1INSERT`) gives `VALIDATION_ERROR`.
 - **Layer 2, engine enforcement:**
 
 | Engine | Mechanism | Caveat |
 |---|---|---|
-| PostgreSQL | `BEGIN TRANSACTION READ ONLY` per execution | Strong |
+| PostgreSQL | `BEGIN TRANSACTION READ ONLY` … `ROLLBACK` around each statement, so that nothing a statement does to its transaction reaches the next one. The server takes one statement at a time (extended protocol) | Strong |
 | SQL Server | Explicit transaction that is always rolled back. `CURRENT_TRANSACTION_ID()` and `@@TRANCOUNT` are read on the same connection before and after the user's batch, to detect SQL that left the transaction (see "Escape check" below) **[Proposal]** | Weaker. A `COMMIT` or `ROLLBACK` inside the user's SQL ends the transaction, and what follows is saved. `DBCC FREEPROCCACHE`/`DROPCLEANBUFFERS` and `CHECKPOINT` act outside it. Identity values stay used. `ApplicationIntent=ReadOnly` does nothing without an availability group. **Layer 1 is the primary defense**: it rejects transaction control, `EXEC`/`sp_executesql` and everything off the allow-list (spike S2, `docs/spikes/s2-sqlserver-readonly.md`) |
 | SQLite | Separate connection with `Mode=ReadOnly` + `PRAGMA query_only = ON` | Strong |
 
@@ -419,11 +427,12 @@ Rules for `analyze = true`:
 - `MaxRows` defaults to **400** for every tool **[Decision D-4]**. It can be overridden per source, per tool, or with `--max-rows`. `0` means unlimited.
 - MeowQuery reads up to `MaxRows + 1` rows. If the extra row exists, it sets `truncated: true`, stops reading and cancels the command. This is the DBHub probe-row approach **[Fact]**.
 - **A statement that may write is not cancelled** (such as `INSERT … OUTPUT`, or a procedure): cancelling would undo or skip its work. Its remaining rows are read and dropped, within the query timeout. The same goes for a `SELECT` on a writable tool while a transaction is open: with `XACT_ABORT ON`, cancelling it would undo the transaction, and the statements after it would run outside any.
+- **On PostgreSQL a `SELECT` can write, through a function**, which a view or an operator may hide. On a writable tool, MeowQuery asks the server at the row limit, on a second connection. The `SELECT` is run to its end if it has written so far, if it names a `volatile` function from outside `pg_catalog`, or if there is no answer.
 - **A connection that ran anything but reads on a writable tool is closed, not reused**, so that an open transaction, `EXECUTE AS` or a `SET` cannot reach the next call.
 - The user's own `TOP` / `LIMIT` is respected.
 
 **FR-4.3 Timeouts.**
-- `QueryTimeout` defaults to **40 s** **[Decision D-5]**. It is enforced through a `CancellationToken` that cancels the running command (`DbCommand.CommandTimeout` counts per command, so it is turned off), and on PostgreSQL also with `SET LOCAL statement_timeout`.
+- `QueryTimeout` defaults to **40 s** **[Decision D-5]**. It is enforced through a `CancellationToken` that cancels the running command (`DbCommand.CommandTimeout` counts per command, so it is turned off), and on PostgreSQL also with `statement_timeout`, 1 s longer, set for the session at the start of the call. That one is for when MeowQuery is gone and can no longer cancel.
 - It covers the whole call, not each statement.
 - `ConnectionTimeout` defaults to 15 s **[Assumption A-4]**.
 - On timeout, MeowQuery cancels the command, discards the connection and returns `TIMEOUT`.
@@ -432,6 +441,7 @@ Rules for `analyze = true`:
 - A tool's text output is capped at **80,000 characters** by default, which is about 20,000 tokens at 4 characters per token (`MaxResponseChars`, configurable) **[Proposal]**. The cap stays below MeowHub's 25,000-token response cap **[Fact]** and Claude Code's MCP output limit (FR-12, MH-7).
 - **Row-aware truncation:** when the next row would pass the cap, MeowQuery stops adding rows and sets `truncated: true` and `truncated_reason: "size"`. Row-limit truncation sets `truncated_reason: "max_rows"`. The output is always valid JSON, never cut mid-value.
 - Cell values longer than 4,000 characters are shortened with a `…[truncated N chars]` marker.
+- PostgreSQL values are read as the text the server writes, since .NET has no type for many of them (`NaN`, long `numeric`, `interval`, composites). Numbers, booleans and arrays become JSON ones; timestamps get ISO 8601's `T` and full offset.
 - Binary values are returned as `<binary:N bytes>`.
 - `sql` in a result entry is shortened after 500 characters. Statements and messages that no longer fit are counted in `statements_left_out` and `messages_left_out`.
 - A number that a JSON reader would round (past 2^53, or a decimal with too many digits) is returned as a string.

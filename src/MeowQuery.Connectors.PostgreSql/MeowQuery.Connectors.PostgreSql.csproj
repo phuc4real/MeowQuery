@@ -2,5 +2,6 @@
   <ItemGroup>
     <PackageReference Include="Npgsql" />
     <ProjectReference Include="../MeowQuery.Core/MeowQuery.Core.csproj" />
+    <InternalsVisibleTo Include="MeowQuery.Integration.Tests" />
   </ItemGroup>
 </Project>

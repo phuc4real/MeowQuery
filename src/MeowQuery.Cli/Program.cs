@@ -1,8 +1,10 @@
 using System.Collections;
 using MeowQuery.Cli;
 using MeowQuery.Core;
+using MeowQuery.Connectors.PostgreSql;
 using MeowQuery.Connectors.SqlServer;
 using MeowQuery.Core.Configuration;
+using MeowQuery.Core.Connectors;
 using MeowQuery.Core.Tools;
 using Microsoft.Extensions.Logging;
 
@@ -32,9 +34,9 @@ var warnings = loaded.Warnings.ToList();
 if (config.Masking.Enabled) return Fail(["Masking.Enabled: masking is not built yet, so results would NOT be masked. Set it to false to start anyway"]);
 foreach (var source in config.Sources.Where(s => !IsBuilt(s))) warnings.Add($"Source {source.Id}: {ToolDispatcher.NotBuilt(source)} Calls to it fail");
 // The text isn't shown: a part of a password that holds a ';' looks like an unknown key.
-var refused = config.Sources.Where(s => s.ConnectionString is not null && IsBuilt(s) && !SqlServerConnector.Accepts(s, config.Defaults)).ToList();
-if (refused.Count > 0) return Fail(refused.Select(s => $"Source {s.Id}: ConnectionString has a key or a value that the SQL Server driver doesn't accept (its text is not shown, it may hold a password)"));
-var dispatcher = new ToolDispatcher(config, source => IsBuilt(source) ? new SqlServerConnector(source, config.Defaults) : null);
+var refused = config.Sources.Where(s => s.ConnectionString is not null && IsBuilt(s) && !Accepts(s)).ToList();
+if (refused.Count > 0) return Fail(refused.Select(s => $"Source {s.Id}: ConnectionString has a key or a value that the driver doesn't accept (its text is not shown, it may hold a password)"));
+var dispatcher = new ToolDispatcher(config, Connect);
 
 if (options.Validate)
 {
@@ -65,7 +67,12 @@ await McpHost.RunAsync(registry, dispatcher.CallAsync, new Redactor(config.Sourc
 });
 return Ok;
 
-static bool IsBuilt(SourceConfig source) => source is { Engine: DbEngine.SqlServer, Authentication: SqlServerAuth.Sql };
+bool Accepts(SourceConfig source) => source.Engine == DbEngine.SqlServer ? SqlServerConnector.Accepts(source, config.Defaults) : PostgresConnector.Accepts(source, config.Defaults);
+
+IDbConnector? Connect(SourceConfig source) =>
+    !IsBuilt(source) ? null : source.Engine == DbEngine.SqlServer ? new SqlServerConnector(source, config.Defaults) : new PostgresConnector(source, config.Defaults);
+
+static bool IsBuilt(SourceConfig source) => source is { Engine: DbEngine.SqlServer, Authentication: SqlServerAuth.Sql } or { Engine: DbEngine.PostgreSql };
 
 static int Fail(IEnumerable<string> reasons)
 {
