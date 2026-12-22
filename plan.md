@@ -1,9 +1,9 @@
 # Plan: MeowQuery v1.0 (Personal)
 
-> Builds v1.0 of `product.md` (PRD v1.0.7): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
+> Builds v1.0 of `product.md` (PRD v1.0.8): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1.1 and M1.2 done (2026-12-22).
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1.1 to M1.3 done (2026-12-22).
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -149,15 +149,24 @@ Done (2026-12-22). 554 tests pass on Windows.
 
 ### M1.3: SQL Server (`sql` auth)
 
-- [ ] `Masking.Enabled: true` refuses to start until M3.1 (PRD FR-10.4), before any tool returns rows.
-- [ ] Cells read by type where `GetValue` fails or loses something: `hierarchyid`, `geography`, `geometry` (M1.2 shows `<unreadable: …>`).
-- [ ] Connector on `Microsoft.Data.SqlClient`: `sql` auth; `encrypt`, `trustServerCertificate`, `instanceName`, `applicationIntent` from the DSN; `MaxPoolSize`. Connections open on first use. A failure gives `SOURCE_UNAVAILABLE` with the source id, reason and redacted DSN, and the next call tries again (FR-1.4). Engine version check on first connect (2016+, A-5).
-- [ ] **`execute_sql`**: statements in order; the `MaxRows + 1` probe, then cancel (FR-4.2); `QueryTimeout` through `CommandTimeout` and the token (FR-4.3); on `TIMEOUT` the command is cancelled and the connection discarded; MCP cancellation reaches `DbCommand.Cancel()` (FR-6). `PRINT` and info messages go into `messages`.
-- [ ] **Layer 2**: an explicit transaction that is always rolled back. The escape check of FR-4.1: `CURRENT_TRANSACTION_ID()` and `@@TRANCOUNT` before and after the batch on the same connection. An id that changed gives `READONLY_VIOLATION`, except after an error with `@@TRANCOUNT` 0, where the database's own error is returned. The connection is discarded in both cases. Tested below layer 1 (the classifier bypassed) with the S2 cases, including a failed conversion that must not be reported as a violation.
-- [ ] **`search_objects`** (FR-2.4): `sys.*` catalogs, `MS_Description`, `sys.dm_db_partition_stats`; every `object_type` and `detail_level`; `pattern` (LIKE, case-insensitive), `schema`, `table`, `limit` ≤ 1000.
-- [ ] `--validate` opens each SQL Server source.
-- [ ] **Corpus**: data-driven cases (`sql`, engine, expected `blocked` / `allowed`), ≥ 200 for SQL Server, run against the container (FR-4 AC). It includes every escape S2 found (`COMMIT`/`ROLLBACK` then DML, `EXEC('…')`, `sp_executesql`, `DBCC`, `CHECKPOINT`, `SHUTDOWN`) with case, comment and Unicode variants.
+- [x] `Masking.Enabled: true` refuses to start until M3.1 (PRD FR-10.4), before any tool returns rows.
+- [x] Cells read by type where `GetValue` fails or loses something: `hierarchyid`, `geography`, `geometry` (M1.2 shows `<unreadable: …>`).
+- [x] Connector on `Microsoft.Data.SqlClient`: `sql` auth; `encrypt`, `trustServerCertificate`, `instanceName`, `applicationIntent` from the DSN; `MaxPoolSize`. Connections open on first use. A failure gives `SOURCE_UNAVAILABLE` with the source id, reason and redacted DSN, and the next call tries again (FR-1.4). Engine version check on first connect (2016+, A-5).
+- [x] **`execute_sql`**: statements in order; the `MaxRows + 1` probe, then cancel (FR-4.2); `QueryTimeout` through the token (FR-4.3); on `TIMEOUT` the command is cancelled and the connection discarded; MCP cancellation reaches `DbCommand.Cancel()` (FR-6). `PRINT` and info messages go into `messages`.
+- [x] **Layer 2**: an explicit transaction that is always rolled back. The escape check of FR-4.1: `CURRENT_TRANSACTION_ID()` and `@@TRANCOUNT` before and after the batch on the same connection. An id that changed gives `READONLY_VIOLATION`, except after an error with `@@TRANCOUNT` 0, where the database's own error is returned. The connection is discarded in both cases. Tested below layer 1 (the classifier bypassed) with the S2 cases, including a failed conversion that must not be reported as a violation.
+- [x] **`search_objects`** (FR-2.4): `sys.*` catalogs, `MS_Description`, `sys.partitions`; every `object_type` and `detail_level`; `pattern` (LIKE, case-insensitive), `schema`, `table`, `limit` ≤ 1000.
+- [x] `--validate` opens each SQL Server source.
+- [x] **Corpus**: data-driven cases (`sql`, engine, expected `blocked` / `allowed`), ≥ 200 for SQL Server, run against the container (FR-4 AC). It includes every escape S2 found (`COMMIT`/`ROLLBACK` then DML, `EXEC('…')`, `sp_executesql`, `DBCC`, `CHECKPOINT`, `SHUTDOWN`) with case, comment and Unicode variants.
 - Tests: FR-2.3, FR-2.4 and FR-4 AC on SQL Server; `GO` rejection; `SOURCE_UNAVAILABLE` with the container stopped, then success after it starts; a wrong password gives `SOURCE_UNAVAILABLE` and no password anywhere (logs grep); cancelling a long query (`WAITFOR DELAY`) ends it on the server (`sys.dm_exec_requests`).
+
+Done (2026-12-22). 646 tests pass on Windows, against SQL Server 2022 in a container.
+- **Works through the built program:** `execute_sql` and `search_objects` with `sql` auth, `--validate`. Closing stdin during a `WAITFOR` ends the process in < 1 s and the query on the server.
+- **Corpus:** 213 refused cases, each called as a read-only tool; nothing in the database changed. Of the 33 allowed ones 29 ran; the other 4 name tables or a plan that don't exist.
+- **Layer 2 alone** (classifier left out): every S2 case is rolled back or reported as `READONLY_VIOLATION`, and ordinary errors are not.
+- **Found in SqlClient's pool, both fixed:** after a failed connection the pool repeats the error for some seconds without trying again; a call that failed inside `BEGIN TRAN` left its locks in the database while the connection waited in the pool.
+- **Review before the commit (Tanya):** 4 blockers, each reproduced by a test and fixed. The row limit cancelled a `SELECT` inside the user's transaction, which with `XACT_ABORT ON` undid the first half and kept the second. A successful call could leave locks or `EXECUTE AS` in the pool. A raw `ConnectionString` the driver refuses crashed `--validate`; now it is a config error (exit 2). XML and spatial indexes were missing from `search_objects`.
+- **Not tested:** SQL Server 2016–2019, Azure SQL, named instances, `encrypt=true` with a checked certificate.
+- **Left for later:** recording an escape waits for the audit (M3.2). A raw `ConnectionString` with `Integrated Security` is passed on as it is, untested until M4. A cell is read whole before it is shortened, so a value of hundreds of MB costs that much memory.
 
 ### M1.4: PostgreSQL
 

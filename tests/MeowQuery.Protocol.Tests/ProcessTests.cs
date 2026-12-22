@@ -30,7 +30,7 @@ public sealed class ProcessTests(ITestOutputHelper output)
     [Fact]
     public async Task Stdout_has_only_json_rpc_and_no_output_has_the_password()
     {
-        using var server = new ServerProcess(["--dsn", Unreachable, "--log-level", "Trace"]);
+        using var server = new ServerProcess(["--dsn", Unreachable, "--log-level", "Trace"], ("MEOWQUERY__Defaults__ConnectionTimeout", "2"));
         var lines = new List<string> { await server.AskAsync(ServerProcess.Initialize) };
         await server.SendAsync(ServerProcess.Initialized);
         lines.Add(await server.AskAsync("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"execute_sql","arguments":{"sql":"SELECT 'marker-in-sql'"}}}"""));
@@ -41,7 +41,7 @@ public sealed class ProcessTests(ITestOutputHelper output)
         Assert.All(lines, l => Assert.Equal("2.0", (string?)JsonNode.Parse(l)!["jsonrpc"]));
         var call = Result(lines[1]);
         Assert.True((bool)call["isError"]!);
-        Assert.Equal("INTERNAL_ERROR", (string?)JsonNode.Parse((string)Assert.Single(call["content"]!.AsArray())!["text"]!)!["code"]);
+        Assert.Equal("SOURCE_UNAVAILABLE", (string?)JsonNode.Parse((string)Assert.Single(call["content"]!.AsArray())!["text"]!)!["code"]);
         Assert.Equal(-32602, (int)JsonNode.Parse(lines[2])!["error"]!["code"]!);
         Assert.Equal(0, code);
         Assert.True(took < TimeSpan.FromSeconds(1), took.ToString());
@@ -61,7 +61,7 @@ public sealed class ProcessTests(ITestOutputHelper output)
     [InlineData(2, "--dsn", "postgres://u@h", "--max-rows", "many")]
     [InlineData(2, "--id", "x")]
     [InlineData(2)]
-    [InlineData(0, "--dsn", "postgres://u@h", "--validate")]
+    [InlineData(1, "--dsn", "postgres://u@h", "--validate")]
     public async Task Config_errors_and_validate_write_nothing_on_stdout(int expected, params string[] args)
     {
         using var server = new ServerProcess(args);
@@ -70,6 +70,32 @@ public sealed class ProcessTests(ITestOutputHelper output)
         Assert.Equal("", stdout);
         Assert.NotEqual("", stderr);
         Assert.DoesNotContain(Secret, stderr);
+    }
+
+    [Theory]
+    [InlineData("Server=h;Bogus=1")]
+    [InlineData("Server=h;Encrypt=maybe")]
+    [InlineData("Server=h;Min Pool Size=20;Max Pool Size=5")]
+    public async Task A_connection_string_the_driver_refuses_is_a_config_error(string raw)
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, $$"""{"Masking":{"Enabled":false},"Sources":[{"Id":"raw","Type":"sqlserver","ConnectionString":"{{raw}};User ID=u;Password={{Secret}}"}],"Tools":[{"Name":"execute_sql","Source":"raw"}]}""", TestContext.Current.CancellationToken);
+            foreach (var args in new string[][] { ["--config", file, "--validate"], ["--config", file] })
+            {
+                using var server = new ServerProcess(args);
+                var (code, _, stdout, stderr) = await server.CloseAsync();
+                Assert.True(code == 2, $"{code}: {stderr}");
+                Assert.Equal("", stdout);
+                Assert.Contains("Source raw: ConnectionString", stderr);
+                Assert.DoesNotContain(Secret, stderr);
+            }
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Fact]
@@ -84,6 +110,15 @@ public sealed class ProcessTests(ITestOutputHelper output)
     {
         using var server = new ServerProcess(["--dsn", Unreachable], ("MEOWQUERY_READONLY", ""));
         Assert.Equal(2, (await server.CloseAsync()).Code);
+    }
+
+    [Fact]
+    public async Task Masking_refuses_to_start_until_it_is_built()
+    {
+        using var server = new ServerProcess(["--dsn", Unreachable], ("MEOWQUERY__Masking__Enabled", "true"));
+        var (code, _, _, stderr) = await server.CloseAsync();
+        Assert.Equal(2, code);
+        Assert.Contains("NOT be masked", stderr);
     }
 
     [Fact]

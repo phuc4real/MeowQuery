@@ -10,7 +10,7 @@ using MeowQuery.Core.Tools;
 namespace MeowQuery.Core.Results;
 
 /// <summary>One database value as JSON (FR-4.4).</summary>
-internal static class CellWriter
+public static class CellWriter
 {
     public const int MaxChars = 4_000;
     private const long MaxExactInteger = 1L << 53;

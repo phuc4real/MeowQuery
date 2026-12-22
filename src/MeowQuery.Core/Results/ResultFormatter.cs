@@ -36,8 +36,9 @@ public sealed class ResultFormatter
     private int Room => _maxChars - Reserve - _head.Length - _statements.Length - _messages.Length - _pending;
 
     /// <summary>Adds one result set, reading no more rows than it needs. When it returns true rows were left unread, and the
-    /// caller cancels the command.</summary>
-    public async Task<bool> AddRowsAsync(string sql, DbDataReader reader, CancellationToken ct)
+    /// caller cancels the command or reads past them.</summary>
+    /// <param name="read">Reads a column of the current row. Default: <see cref="CellWriter.Read"/>.</param>
+    public async Task<bool> AddRowsAsync(string sql, DbDataReader reader, CancellationToken ct, Func<int, object?>? read = null)
     {
         var entry = new StringBuilder(Json(j =>
         {
@@ -70,7 +71,7 @@ public sealed class ResultFormatter
             var row = Json(j =>
             {
                 j.WriteStartArray();
-                for (var i = 0; i < reader.FieldCount; i++) CellWriter.Write(j, CellWriter.Read(reader, i));
+                for (var i = 0; i < reader.FieldCount; i++) CellWriter.Write(j, read is null ? CellWriter.Read(reader, i) : read(i));
                 j.WriteEndArray();
             });
             if (row.Length + 1 > Room)

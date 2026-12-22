@@ -26,6 +26,7 @@
 | v1.0.5 | **FR-4.1 escape check fixed:** the transaction id is compared before and after the batch, because `@@TRANCOUNT` alone misses `COMMIT; …; BEGIN TRAN` and flags ordinary errors that roll back (spike S2, second part). **MeowHub re-check** against `fac3957`: a timed-out call is cancelled at the server (O-5 answered on MeowHub's side), the end client's name arrives in `_meta` (O-6 closed, `endClient` in FR-11.2), only likely secrets are ticked Secret on import (R-11 lower). The first real database is a SQL Server one (D-25) |
 | v1.0.6 | Config details settled while building M1.1: `${VAR}` in a DSN's user or password is taken as it is (FR-5.3); an unknown setting is an error (FR-5.4); a flag wins over the other flag's variable (FR-5.1); a config error exits with code 2 (FR-1.4) |
 | v1.0.7 | Read-only classifier settled while building M1.2, checked against real servers (FR-4.1): SQL Server's help procedures by exact name instead of `sp_help*`, which let a user's own `sp_help_mine` write; refused words count anywhere in T-SQL, which needs no `;`; a list of refused PostgreSQL functions. Statement splitting and result details (FR-2.3, FR-4.4). Until masking is built, `Masking.Enabled: true` refuses to start (FR-10.4) |
+| v1.0.8 | Settled while building M1.3 (SQL Server): the escape check runs after each statement (FR-4.1); a statement that writes, or that runs in an open transaction, is not cancelled at the row limit (FR-4.2); row counts from `sys.partitions`, which a read-only login can read, and the exact `search_objects` shapes (FR-2.4); one time limit for the whole call (FR-4.3); an open transaction is rolled back at the end of a call (FR-2.3); `--validate` exits with 1 when a source can't be reached (FR-7) |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -274,7 +275,8 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 - Returns one result entry per statement: `columns`, `rows`, `count` (rows returned or affected), and `truncated`.
 - SQL Server `PRINT` / info messages and PostgreSQL `NOTICE`s are returned in `messages`.
 - Duplicate column names get the suffixes `_1`, `_2`, as in DBHub **[Fact]**: the first keeps its name. A column without a name is `column_<position>`.
-- `BEGIN` / `COMMIT` / `ROLLBACK` are allowed only on tools that are not read-only.
+- `BEGIN` / `COMMIT` / `ROLLBACK` are allowed only on tools that are not read-only. A transaction still open at the end of the call is rolled back, and `messages` says so.
+- A statement that fails ends the call. The error names it, and on a tool that writes it says that the statements before it are kept.
 - **SQL Server `GO`:**
   - v1.0 rejects any line containing only `GO` with `VALIDATION_ERROR` ("`GO` batch separator is supported from v1.1"). Nothing is executed.
   - v1.1 splits batches on a standalone, case-insensitive `GO`. `GO n` is not supported **[Decision D-6]**.
@@ -293,11 +295,16 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 Output by detail level:
 - `names` returns `{name, schema}`.
 - `summary` adds `column_count`, `row_count` (estimate), and `comment`.
-- `full` adds `columns[]` (`name`, `type`, `nullable`, `default`, `description`, `masked`) and `indexes[]` (`name`, `columns`, `unique`, `primary`).
+- `full` adds `columns[]` (`name`, `type`, `nullable`, `default`, `description`, and `masked: true` where masking applies) and `indexes[]` (`name`, `columns`, `unique`, `primary`).
+
+That is for tables and views; a view's `row_count` is `null`. The others:
+- `schema` has no `schema` field. Schemas, procedures and functions add only `comment`.
+- `column` and `index` also have `table`. From `summary` on they add the fields listed above for one column or index.
+- The envelope is `{source_id, objects, count, truncated}`, with `truncated_reason` `limit` or `size`.
 
 | Engine | Catalogs | Comments | Row-count estimate |
 |---|---|---|---|
-| SQL Server | `sys.schemas`, `sys.objects`, `sys.columns`, `sys.indexes` | `sys.extended_properties` (`MS_Description`) | `sys.dm_db_partition_stats` |
+| SQL Server | `sys.schemas`, `sys.objects`, `sys.columns`, `sys.indexes` | `sys.extended_properties` (`MS_Description`) | `sys.partitions` |
 | PostgreSQL | `pg_catalog` (`pg_namespace`, `pg_class`, `pg_attribute`, `pg_index`, `pg_proc`) | `obj_description` / `col_description` | `pg_class.reltuples` |
 | SQLite | `sqlite_schema`, `pragma_table_info`, `pragma_index_list`, `pragma_index_info` | Not supported | `null` (an exact count is too costly) |
 
@@ -397,7 +404,7 @@ Rules for `analyze = true`:
 | SQL Server | Explicit transaction that is always rolled back. `CURRENT_TRANSACTION_ID()` and `@@TRANCOUNT` are read on the same connection before and after the user's batch, to detect SQL that left the transaction (see "Escape check" below) **[Proposal]** | Weaker. A `COMMIT` or `ROLLBACK` inside the user's SQL ends the transaction, and what follows is saved. `DBCC FREEPROCCACHE`/`DROPCLEANBUFFERS` and `CHECKPOINT` act outside it. Identity values stay used. `ApplicationIntent=ReadOnly` does nothing without an availability group. **Layer 1 is the primary defense**: it rejects transaction control, `EXEC`/`sp_executesql` and everything off the allow-list (spike S2, `docs/spikes/s2-sqlserver-readonly.md`) |
 | SQLite | Separate connection with `Mode=ReadOnly` + `PRAGMA query_only = ON` | Strong |
 
-- **Escape check on SQL Server [Proposal]**, before the rollback. It detects an escape after the fact and does not prevent one:
+- **Escape check on SQL Server [Proposal]**, after each statement, so that nothing more runs after an escape, and before the rollback. It detects an escape after the fact and does not prevent one:
 
 | Batch | Transaction id | `@@TRANCOUNT` after | Result |
 |---|---|---|---|
@@ -411,10 +418,13 @@ Rules for `analyze = true`:
 **FR-4.2 Row limit.**
 - `MaxRows` defaults to **400** for every tool **[Decision D-4]**. It can be overridden per source, per tool, or with `--max-rows`. `0` means unlimited.
 - MeowQuery reads up to `MaxRows + 1` rows. If the extra row exists, it sets `truncated: true`, stops reading and cancels the command. This is the DBHub probe-row approach **[Fact]**.
+- **A statement that may write is not cancelled** (such as `INSERT … OUTPUT`, or a procedure): cancelling would undo or skip its work. Its remaining rows are read and dropped, within the query timeout. The same goes for a `SELECT` on a writable tool while a transaction is open: with `XACT_ABORT ON`, cancelling it would undo the transaction, and the statements after it would run outside any.
+- **A connection that ran anything but reads on a writable tool is closed, not reused**, so that an open transaction, `EXECUTE AS` or a `SET` cannot reach the next call.
 - The user's own `TOP` / `LIMIT` is respected.
 
 **FR-4.3 Timeouts.**
-- `QueryTimeout` defaults to **40 s** **[Decision D-5]**. It is enforced through `DbCommand.CommandTimeout` and a `CancellationToken`, and on PostgreSQL also with `SET LOCAL statement_timeout`.
+- `QueryTimeout` defaults to **40 s** **[Decision D-5]**. It is enforced through a `CancellationToken` that cancels the running command (`DbCommand.CommandTimeout` counts per command, so it is turned off), and on PostgreSQL also with `SET LOCAL statement_timeout`.
+- It covers the whole call, not each statement.
 - `ConnectionTimeout` defaults to 15 s **[Assumption A-4]**.
 - On timeout, MeowQuery cancels the command, discards the connection and returns `TIMEOUT`.
 
@@ -563,7 +573,7 @@ In this example:
 | `--max-rows <n>` | `MEOWQUERY_MAX_ROWS` | `400` | Default row cap (`0` = unlimited) |
 | `--query-timeout <s>` | `MEOWQUERY_QUERY_TIMEOUT` | `40` | Default query timeout |
 | `--demo` | – | `false` | Bundled SQLite sample DB |
-| `--validate` | – | – | Validate config and connectivity, then exit |
+| `--validate` | – | – | Validate config and connectivity, then exit: 0 when all is well, 1 when a source can't be reached, 2 for a config error |
 | `--log-level <level>` | `MEOWQUERY_LOG_LEVEL` | `Information` | stderr log level |
 | `--version`, `-v` | – | – | Print version |
 

@@ -18,7 +18,8 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet build MeowQuery.slnx -c Release
-      - run: dotnet test --solution MeowQuery.slnx -c Release --no-build
+      # One project at a time: the start-up test measures time, and the integration tests' containers would slow it down.
+      - run: dotnet test --solution MeowQuery.slnx -c Release --no-build --max-parallel-test-modules 1
       - name: No vulnerable packages
         run: |
           dotnet list MeowQuery.slnx package --vulnerable --include-transitive > vulnerable.txt

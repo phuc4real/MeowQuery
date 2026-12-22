@@ -1,11 +1,12 @@
 using System.Collections;
 using MeowQuery.Cli;
 using MeowQuery.Core;
+using MeowQuery.Connectors.SqlServer;
 using MeowQuery.Core.Configuration;
 using MeowQuery.Core.Tools;
 using Microsoft.Extensions.Logging;
 
-const int Ok = 0, ConfigError = 2;
+const int Ok = 0, ConnectionError = 1, ConfigError = 2;
 
 var env = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 // On Windows a parent such as Git Bash can pass two names that differ only in case.
@@ -27,27 +28,44 @@ var loaded = ConfigLoader.Load(options.Input);
 if (loaded.Config is not { } config) return Fail(loaded.Errors);
 
 var warnings = loaded.Warnings.ToList();
-if (config.Masking.Enabled) warnings.Add("Masking is configured but not built yet: results are NOT masked");
-if (config.Sources.Any(s => s.Engine == DbEngine.Sqlite)) warnings.Add("SQLite sources are not built yet: calls to them fail");
-if (config.Sources.Any(s => s.Authentication != SqlServerAuth.Sql)) warnings.Add("Authentication 'integrated' and 'ntlm' are not built yet: calls to those sources fail");
+// Nobody may take unmasked rows for masked ones (FR-10.4).
+if (config.Masking.Enabled) return Fail(["Masking.Enabled: masking is not built yet, so results would NOT be masked. Set it to false to start anyway"]);
+foreach (var source in config.Sources.Where(s => !IsBuilt(s))) warnings.Add($"Source {source.Id}: {ToolDispatcher.NotBuilt(source)} Calls to it fail");
+// The text isn't shown: a part of a password that holds a ';' looks like an unknown key.
+var refused = config.Sources.Where(s => s.ConnectionString is not null && IsBuilt(s) && !SqlServerConnector.Accepts(s, config.Defaults)).ToList();
+if (refused.Count > 0) return Fail(refused.Select(s => $"Source {s.Id}: ConnectionString has a key or a value that the SQL Server driver doesn't accept (its text is not shown, it may hold a password)"));
+var dispatcher = new ToolDispatcher(config, source => IsBuilt(source) ? new SqlServerConnector(source, config.Defaults) : null);
 
 if (options.Validate)
 {
     foreach (var warning in warnings) StandardStreams.Error.WriteLine($"warning: {warning}");
-    StandardStreams.Error.WriteLine($"The config is valid ({config.Sources.Count} source(s)). Connectivity was NOT checked: no connector is built yet.");
-    return Ok;
+    StandardStreams.Error.WriteLine($"The config is valid ({config.Sources.Count} source(s)).");
+    var checks = await Task.WhenAll(config.Sources.Select(async source =>
+    {
+        if (dispatcher.Connector(source.Id) is not { } connector) return (source.Id, Problem: "NOT checked");
+        try
+        {
+            await connector.CheckAsync(CancellationToken.None);
+            return (source.Id, Problem: null);
+        }
+        catch (Exception e) when (e is ToolException or System.Data.Common.DbException)
+        {
+            return (source.Id, Problem: (string?)new Redactor(config.Sources).Redact(e.Message));
+        }
+    }));
+    foreach (var (id, problem) in checks) StandardStreams.Error.WriteLine($"  - {id}: {problem ?? "connected"}");
+    return checks.All(c => c.Problem is null) ? Ok : ConnectionError;
 }
 
 var registry = new ToolRegistry(config, options.ReadOnly);
-await McpHost.RunAsync(registry, NotBuilt, new Redactor(config.Sources), StandardStreams.OpenInput(), StandardStreams.OpenOutput(), options.LogLevel, log =>
+await McpHost.RunAsync(registry, dispatcher.CallAsync, new Redactor(config.Sources), StandardStreams.OpenInput(), StandardStreams.OpenOutput(), options.LogLevel, log =>
 {
     foreach (var warning in warnings) log.LogWarning("{Warning}", warning);
     foreach (var source in config.Sources) log.LogInformation("Source {Id}: {Source}", source.Id, source);
 });
 return Ok;
 
-static Task<ToolResponse> NotBuilt(ToolDefinition tool, IDictionary<string, System.Text.Json.JsonElement> arguments, CancellationToken ct) =>
-    Task.FromResult(ToolResponse.Error(ErrorCodes.Internal, $"'{tool.Name}' is not built yet."));
+static bool IsBuilt(SourceConfig source) => source is { Engine: DbEngine.SqlServer, Authentication: SqlServerAuth.Sql };
 
 static int Fail(IEnumerable<string> reasons)
 {

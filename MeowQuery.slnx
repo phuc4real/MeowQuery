@@ -7,6 +7,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MeowQuery.Core.Tests/MeowQuery.Core.Tests.csproj" />
+    <Project Path="tests/MeowQuery.Integration.Tests/MeowQuery.Integration.Tests.csproj" />
     <Project Path="tests/MeowQuery.Protocol.Tests/MeowQuery.Protocol.Tests.csproj" />
   </Folder>
 </Solution>

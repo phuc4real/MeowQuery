@@ -1,35 +1,24 @@
-using System.Globalization;
-using System.Text.RegularExpressions;
 using MeowQuery.Core.Sql;
+using MeowQuery.Tests;
 
 namespace MeowQuery.Core.Tests;
 
-public sealed partial class SqlTests
+public sealed class SqlTests
 {
     public static TheoryData<string, bool, string> Corpus()
     {
         var data = new TheoryData<string, bool, string>();
         foreach (var engine in new[] { "sqlserver", "postgres" })
-            foreach (var line in File.ReadLines(Path.Combine(ConfigTests.RepoRoot(), "tests", "corpus", engine + ".txt")))
-                if (line.Length > 2 && line[0] is '+' or '-') data.Add(engine, line[0] == '+', line[2..]);
+            foreach (var (allowed, line) in CorpusFile.Read(engine)) data.Add(engine, allowed, line);
         return data;
     }
-
-    private static string Unescape(string text) => Escape().Replace(text, m => m.Value[1] switch
-    {
-        'n' => "\n", 'r' => "\r", 't' => "\t", '0' => "\0", '\\' => "\\",
-        _ => ((char)int.Parse(m.Value.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString(),
-    });
-
-    [GeneratedRegex(@"\\(n|r|t|0|\\|u[0-9A-Fa-f]{4})")]
-    private static partial Regex Escape();
 
     [Theory]
     [MemberData(nameof(Corpus))]
     public void Read_only_tools_take_only_what_is_allowed(string engine, bool allowed, string line)
     {
         var dialect = engine == "sqlserver" ? SqlDialect.TSql : SqlDialect.PostgreSql;
-        var failure = Record.Exception(() => SqlScript.Parse(Unescape(line), dialect, readOnly: true));
+        var failure = Record.Exception(() => SqlScript.Parse(CorpusFile.Unescape(line), dialect, readOnly: true));
         if (allowed) Assert.Null(failure);
         else Assert.Contains(Assert.IsType<ToolException>(failure).Code, new[] { ErrorCodes.ReadOnlyViolation, ErrorCodes.Validation });
     }

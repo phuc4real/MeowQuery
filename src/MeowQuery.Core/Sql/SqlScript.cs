@@ -1,7 +1,22 @@
 namespace MeowQuery.Core.Sql;
 
 /// <param name="Text">From its first token to its last, without the ';'.</param>
-public sealed record SqlStatement(string Text, IReadOnlyList<SqlToken> Tokens);
+public sealed record SqlStatement(string Text, IReadOnlyList<SqlToken> Tokens)
+{
+    /// <summary>Whether layer 1 would let it pass. Cancelling any other statement half-way could undo or skip its writes.</summary>
+    public bool OnlyReads(SqlDialect dialect)
+    {
+        try
+        {
+            ReadOnlyCheck.Check(this, dialect);
+            return true;
+        }
+        catch (ToolException)
+        {
+            return false;
+        }
+    }
+}
 
 /// <summary>Cuts a call's SQL into statements at ';' (FR-2.3).</summary>
 public static class SqlScript

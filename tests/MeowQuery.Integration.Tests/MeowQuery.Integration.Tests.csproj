@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- xUnit1051: see MeowQuery.Core.Tests. -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Testcontainers.MsSql" />
+    <PackageReference Include="xunit.v3" />
+    <ProjectReference Include="../../src/MeowQuery.Cli/MeowQuery.Cli.csproj" />
+    <Compile Include="../MeowQuery.Protocol.Tests/ServerProcess.cs" Link="ServerProcess.cs" />
+    <Compile Include="../MeowQuery.Core.Tests/CorpusFile.cs" Link="CorpusFile.cs" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>
