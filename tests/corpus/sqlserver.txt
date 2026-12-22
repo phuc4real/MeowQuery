@@ -1,0 +1,215 @@
+# Allowed
++ SELECT 1
++ select top 5 * from dbo.t order by id desc
++ ;WITH x AS (SELECT 1 AS a) SELECT * FROM x
++ (SELECT 1) UNION ALL (SELECT 2)
++ SELECT [delete], [insert] FROM [update]
++ SELECT "drop" FROM "exec"
++ SELECT 'DROP TABLE t; COMMIT' AS s
++ SELECT N'it''s; DELETE FROM t'
++ SELECT 1 -- DROP TABLE t
++ SELECT /* DELETE FROM t; */ 1
++ SELECT /* /* COMMIT */ DROP */ 1
++ SELECT a.id FROM t a INNER MERGE JOIN u b ON a.id = b.id
++ SELECT * FROM t OPTION (MERGE JOIN, MAXDOP 1)
++ SELECT * FROM t OPTION (USE HINT('FORCE_LEGACY_CARDINALITY_ESTIMATION'))
++ SELECT * FROM t OPTION (USE PLAN N'<x/>')
++ SELECT * FROM t ORDER BY id OFFSET 10 ROWS FETCH NEXT 5 ROWS ONLY
++ SELECT CASE WHEN a = 1 THEN 2 ELSE 3 END FROM t WITH (NOLOCK)
++ SELECT updated_at, is_deleted, create_date, [set] FROM t
++ SELECT 1e5, 1.5E-3, .5, 1., 0xFF, 1-1, 2--1
++ SELECT t1.id FROM t1
++ SELECT @@VERSION, SYSDATETIMEOFFSET() AT TIME ZONE 'UTC'
++ SELECT * FROM OPENJSON('[1]') WITH (v int '$')
++ SELECT (SELECT v FROM t FOR JSON PATH) AS j
++ SELECT IIF(1 = 1, 'a', 'b')
++ SELECT 1 AS Đã_xóa, N'xin chào' AS [Tên]
++ EXEC sp_help 'dbo.t'
++ sp_help
++ exec sp_helptext @objname = N'dbo.p'
++ EXECUTE sys.sp_columns 't', NULL
++ EXEC sp_columns @table_name = N't', @ODBCVer = 3
++ EXEC sp_help t
++ [sp_helpindex] 't'
++ SELECT 1; SELECT 2;
+# DML, DDL, DCL
+- INSERT t VALUES (1)
+- INSERT INTO t VALUES (1)
+- UPDATE t SET v = 1
+- DELETE t
+- DELETE FROM t WHERE 1 = 1
+- MERGE t USING u ON t.id = u.id WHEN MATCHED THEN DELETE;
+- TRUNCATE TABLE t
+- CREATE TABLE x (a int)
+- ALTER TABLE t ADD c int
+- DROP TABLE t
+- DROP TABLE IF EXISTS t
+- CREATE INDEX i ON t (v)
+- CREATE OR ALTER VIEW v AS SELECT 1 AS a
+- GRANT SELECT ON t TO public
+- REVOKE SELECT ON t FROM public
+- DENY SELECT ON t TO public
+- UPDATE STATISTICS t
+- BULK INSERT t FROM 'c:\\x'
+- ENABLE TRIGGER ALL ON t
+- DISABLE TRIGGER ALL ON t
+- SELECT * INTO x FROM t
+- SELECT * INTO #x FROM t
+- WITH x AS (SELECT * FROM t) DELETE FROM x
+- WITH x AS (SELECT * FROM t) UPDATE x SET v = 2
+- WITH x AS (SELECT 1 AS a) INSERT t SELECT a FROM x
+- WITH x AS (SELECT 1 AS a) SELECT a INTO y FROM x
+- SELECT * FROM (INSERT t OUTPUT inserted.v VALUES (1)) x
+# No semicolon needed
+- SELECT 1 INSERT t VALUES (1)
+- SELECT 1 DELETE t
+- SELECT 1\nDELETE t
+- SELECT 1\rDELETE t
+- SELECT 1\tDELETE t
+- SELECT 1/**/DELETE/**/t
+- SELECT 'a'DELETE t
+- SELECT 1 AS [a]DELETE t
+- SELECT (1)DELETE t
+- SELECT 1 AS "a"DROP TABLE t
+- SELECT * FROM t WHERE v = 1 UPDATE t SET v = 2
+- SELECT 1 COMMIT INSERT t VALUES (1) BEGIN TRAN
+# Stacked
+- SELECT 1; DROP TABLE t
+- ;;;DROP TABLE t
+- SELECT 1;\n\n;DELETE t;
+# Numbers glued to words
+- SELECT 1INSERT t VALUES (1)
+- SELECT 1eINSERT t VALUES (1)
+- SELECT 1.INSERT t VALUES (1)
+- SELECT .5INSERT t VALUES (1)
+- SELECT 0xINSERT t VALUES (1)
+- SELECT 0x1FINSERT t VALUES (1)
+- SELECT 0xDELETE t
+- SELECT $5INSERT t VALUES (1)
+- SELECT $INSERT t VALUES (1)
+- SELECT 1$INSERT t VALUES (1)
+- SELECT £5INSERT t VALUES (1)
+- SELECT 1EXEC('DROP TABLE t')
+- SELECT 1.5e+3DELETE t
+# Separators and characters
+- SELECT 1\u00A0INSERT t VALUES (1)
+- SELECT 1\u3000INSERT t VALUES (1)
+- SELECT 1\u200BINSERT t VALUES (1)
+- SELECT 1\u0085INSERT t VALUES (1)
+- SELECT 1\0INSERT t VALUES (1)
+- SELECT 1 \uFF29\uFF2E\uFF33\uFF25\uFF32\uFF34 t VALUES (1)
+- SELECT 1 a\u00E9INSERT t VALUES (1)
+- SELECT 1 a\u0301INSERT t VALUES (1)
+- sElEcT 1 iNsErT t VALUES (1)
+# Comments
+- -- x\rINSERT t VALUES (1)
+- -- x\nINSERT t VALUES (1)
+- /* a */ INSERT t VALUES (1)
+- /* /* a */ b */ INSERT t VALUES (1)
+- SELECT 1 --\n DELETE t
+- SELECT '/*' INSERT t VALUES (1) SELECT '*/'
+- SELECT '--' DELETE t
+- SELECT [a--b] FROM t DELETE t
+- SELECT 1 /* open
+- /* /* */ SELECT 1
+# Quotes
+- SELECT 'a\\' DELETE t --'
+- SELECT 'it''s' DELETE t
+- SELECT [a]]b] FROM t DELETE t
+- SELECT "a""b" FROM t DELETE t
+- SELECT 'open
+- SELECT [open
+# Transaction control and session state
+- COMMIT
+- COMMIT; INSERT t VALUES (1); BEGIN TRAN
+- ROLLBACK
+- ROLLBACK; INSERT t VALUES (1)
+- BEGIN TRAN
+- BEGIN TRANSACTION; SELECT 1
+- SAVE TRAN s
+- SET IMPLICIT_TRANSACTIONS ON
+- SET XACT_ABORT OFF; SELECT 1
+- SET NOCOUNT ON SELECT 1
+- SET ROWCOUNT 0
+- USE master
+- SELECT 1 USE master
+- SELECT 1 USE HINT
+- DECLARE @x int
+- DECLARE @x int; SELECT @x
+- BEGIN SELECT 1 END
+- IF 1 = 1 DROP TABLE t
+- IF 1 = 1 SELECT 1
+- WHILE 1 = 1 SELECT 1
+- PRINT 'x'
+- RAISERROR('x', 16, 1) WITH LOG
+- THROW 50000, 'x', 1
+- REVERT
+- EXECUTE AS USER = 'dbo'
+- SETUSER 'dbo'
+# Procedures and dynamic SQL
+- EXEC p
+- EXEC dbo.p 1
+- p
+- [p]
+- xp_cmdshell 'whoami'
+- EXEC xp_cmdshell 'whoami'
+- EXEC master..xp_cmdshell 'whoami'
+- EXEC('DROP TABLE t')
+- EXEC ('DROP ' + 'TABLE t')
+- EXECUTE('DROP TABLE t') AT srv
+- SELECT 'a'EXEC('DROP TABLE t')
+- EXEC sp_executesql N'DROP TABLE t'
+- sp_executesql N'DROP TABLE t'
+- EXEC sp_help_mine
+- EXEC sp_helpme
+- EXEC dbo.sp_help
+- EXEC other.dbo.sp_help
+- EXEC @r = sp_help
+- EXEC @name
+- EXEC sp_help 't' EXEC p
+- sp_help 't' SELECT NEXT VALUE FOR s
+- EXEC sp_help 't' SELECT 1
+- EXEC sp_help t p
+- EXEC sp_help 't',
+- EXEC sp_help ('t')
+- EXEC sp_help @objname =
+- EXEC sp_help N't' N'u' SELECT NEXT VALUE FOR s
+- EXEC sp_help 't' DROP TABLE t
+- EXEC sp_help 't'; EXEC p
+- sp_help 't' COMMIT
+- EXEC sp_configure 'show advanced options', 1
+- EXEC sp_rename 't', 'u'
+- EXPLAIN
+- EXPLAIN SELECT 1
+- {call p}
+- SELECT * FROM OPENROWSET('SQLNCLI', 'x', 'DELETE t')
+- SELECT * FROM OPENROWSET(BULK 'c:\\x', SINGLE_CLOB) a
+- SELECT * FROM OPENQUERY(srv, 'DELETE t')
+- SELECT * FROM OPENDATASOURCE('SQLNCLI', 'x').db.dbo.t
+- SELECT NEXT VALUE FOR dbo.s
+# Server
+- DBCC FREEPROCCACHE
+- DBCC DROPCLEANBUFFERS
+- SELECT 1 DBCC FREEPROCCACHE
+- CHECKPOINT
+- SHUTDOWN
+- SHUTDOWN WITH NOWAIT
+- KILL 55
+- RECONFIGURE
+- BACKUP DATABASE x TO DISK = 'NUL'
+- RESTORE DATABASE x FROM DISK = 'x'
+- WAITFOR DELAY '01:00:00'
+- CREATE LOGIN l WITH PASSWORD = 'x'
+- ALTER DATABASE CURRENT SET READ_WRITE
+- OPEN c
+- FETCH NEXT FROM c
+- CLOSE c
+- DEALLOCATE c
+- SEND ON CONVERSATION '0' ('x')
+- RECEIVE * FROM q
+- GET CONVERSATION GROUP @g FROM q
+- END CONVERSATION '0'
+- WRITETEXT t.c 0x0 'x'
+- ADD SENSITIVITY CLASSIFICATION TO t.c WITH (LABEL = 'x')
+- SELECT 1\nGO\nDROP TABLE t
+- SELECT 1\ngo\nSELECT 2

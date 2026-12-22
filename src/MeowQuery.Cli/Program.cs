@@ -1,5 +1,6 @@
 using System.Collections;
 using MeowQuery.Cli;
+using MeowQuery.Core;
 using MeowQuery.Core.Configuration;
 using MeowQuery.Core.Tools;
 using Microsoft.Extensions.Logging;
@@ -38,7 +39,7 @@ if (options.Validate)
 }
 
 var registry = new ToolRegistry(config, options.ReadOnly);
-await McpHost.RunAsync(registry, NotBuilt, StandardStreams.OpenInput(), StandardStreams.OpenOutput(), options.LogLevel, log =>
+await McpHost.RunAsync(registry, NotBuilt, new Redactor(config.Sources), StandardStreams.OpenInput(), StandardStreams.OpenOutput(), options.LogLevel, log =>
 {
     foreach (var warning in warnings) log.LogWarning("{Warning}", warning);
     foreach (var source in config.Sources) log.LogInformation("Source {Id}: {Source}", source.Id, source);

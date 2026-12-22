@@ -1,9 +1,9 @@
 # Plan: MeowQuery v1.0 (Personal)
 
-> Builds v1.0 of `product.md` (PRD v1.0.6): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
+> Builds v1.0 of `product.md` (PRD v1.0.7): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1.1 done (2026-12-22).
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1.1 and M1.2 done (2026-12-22).
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -126,20 +126,31 @@ Done (2026-12-22). 126 tests pass on Windows.
 - **Code review before the commit:** 10 findings, all fixed. The code ones have a test, except the environment with names that differ only in case, which was checked by hand. Passwords could reach stderr in three ways (one variable for user and password, Npgsql's other password keys, a DSN given without `--dsn`); an empty `ReadOnly` made a tool writable; a call slow to cancel held up the stop, and is now left behind after 0.5 s.
 - **For M1.3:** a call left behind at a stop still has its connection open. The process exit closes it, and the server rolls back.
 - **Left as it is:** when a client cancels a call, the SDK logs one warning line with a stack trace on stderr, because it can't send the answer. It holds no SQL and no data.
-- **For M1.3:** masking configured but not built only logs a warning. Before `execute_sql` returns rows, decide whether `Masking.Enabled` should refuse to start until M3.1 [Proposal: yes].
+- **For M1.3:** masking configured but not built only logs a warning. M1.3 makes it refuse to start until M3.1 (decided by the owner, 2026-12-22).
 
 ### M1.2: Lexer, classifier, formatter, errors
 
 No database in this slice: everything is unit-tested, so M1.3 and M1.4 only add the engines.
 
-- [ ] **Lexer and splitter** (D8, FR-2.3): T-SQL and PostgreSQL rules. `;` splitting that respects strings, identifiers, comments and `$tag$`. A line holding only `GO` (any case) in T-SQL gives `VALIDATION_ERROR` and nothing runs.
-- [ ] **Classifier, layer 1** (FR-4.1): the allow-list per statement; data-modifying CTEs; `SELECT … INTO`; `EXEC`/`CALL` except allow-listed system procedures; session `SET`; `COPY … FROM`. Transaction control (`BEGIN`/`COMMIT`/`ROLLBACK`/`SAVE TRAN`, `SET IMPLICIT_TRANSACTIONS`) only on writable tools (FR-2.3). On SQL Server this is the only barrier against `COMMIT`-based escapes (S2).
-- [ ] **`ResultFormatter`** (FR-4.4, FR-9.1): envelope; compact rows under one `columns`; duplicate names get `_1`, `_2`; cells over 4,000 characters shortened with the marker; binary as `<binary:N bytes>`; stop before the row that would pass `MaxResponseChars` (`truncated_reason: "size"`); `"max_rows"` from the probe. Always valid JSON. Dates in ISO 8601; decimals as strings when a JSON number would lose precision; GUIDs as strings. Driven by a `DbDataReader` so tests can use a fake one.
-- [ ] **Errors** (FR-9.2): one mapping from failures to codes; `INTERNAL_ERROR` keeps details on stderr only.
+- [x] **Lexer and splitter** (D8, FR-2.3): T-SQL and PostgreSQL rules. `;` splitting that respects strings, identifiers, comments and `$tag$`. A line holding only `GO` (any case) in T-SQL gives `VALIDATION_ERROR` and nothing runs.
+- [x] **Classifier, layer 1** (FR-4.1): the allow-list per statement; data-modifying CTEs; `SELECT … INTO`; `EXEC`/`CALL` except allow-listed system procedures; session `SET`; `COPY … FROM`. Transaction control (`BEGIN`/`COMMIT`/`ROLLBACK`/`SAVE TRAN`, `SET IMPLICIT_TRANSACTIONS`) only on writable tools (FR-2.3). On SQL Server this is the only barrier against `COMMIT`-based escapes (S2).
+- [x] **`ResultFormatter`** (FR-4.4, FR-9.1): envelope; compact rows under one `columns`; duplicate names get `_1`, `_2`; cells over 4,000 characters shortened with the marker; binary as `<binary:N bytes>`; stop before the row that would pass `MaxResponseChars` (`truncated_reason: "size"`); `"max_rows"` from the probe. Always valid JSON. Dates in ISO 8601; decimals as strings when a JSON number would lose precision; GUIDs as strings. Driven by a `DbDataReader` so tests can use a fake one.
+- [x] **Errors** (FR-9.2): one mapping from failures to codes; `INTERNAL_ERROR` keeps details on stderr only.
 - Tests: lexer and splitter per dialect; classifier cases (the start of the corpus); formatter caps (400 rows × 50 columns stays under 80,000 characters with `"size"` and valid JSON; the 1,000-row probe; the cell marker; duplicate names).
+
+Done (2026-12-22). 554 tests pass on Windows.
+- **Asked the servers first** (SQL Server 2022, PostgreSQL 17, scratch containers): how they cut `1INSERT`, `0x1FINSERT`, NUL, U+200B, CR after `--`, nested comments, `E'…'` going on over a line break, `$tag$` with a no-break space. The lexer follows their answers. Comments nest on SQL Server too, not only on PostgreSQL.
+- **Found:** `sp_help*` as a pattern was a hole: a user's procedure `sp_help_mine` ran and wrote. Now a list of exact names (PRD v1.0.7).
+- **Corpus started** in `tests/corpus/`: 171 refused cases for SQL Server, 124 for PostgreSQL, plus the allowed ones. M1.3 and M1.4 run them on the engines and take each to 200.
+- **Fuzzed against real servers** (50 s, throwaway script): about 2.9 million random strings, about 49,000 accepted by the classifier and run in autocommit; none wrote a row. 494 of the refused ones that were run as a control did write.
+- **Review before the commit (Tanya):** 5 blockers, all fixed and tested. Three got past the classifier, and the first fuzz run could not have found them, for lack of the right pieces: `sp_help 't' SELECT NEXT VALUE FOR s`, `EXPLAIN (U&"\0061nalyze") …`, and a write after `SEARCH`/`CYCLE` in a `WITH`. The others: a message arriving between rows could drop the whole result set, and a `DECLARE` that is not the first word was cut from its variables' uses.
+- **Fuzzed again** (45 s) with those pieces, watching rows, sequences and advisory locks: no change by an accepted statement. A weaker run than the first: about 26,000 accepted, 3,200 of them ran without an error, and only 14 control statements changed something.
+- `ResultFormatter`, `SqlScript` and `ToolResponse.From` are ready but not used by a tool yet.
 
 ### M1.3: SQL Server (`sql` auth)
 
+- [ ] `Masking.Enabled: true` refuses to start until M3.1 (PRD FR-10.4), before any tool returns rows.
+- [ ] Cells read by type where `GetValue` fails or loses something: `hierarchyid`, `geography`, `geometry` (M1.2 shows `<unreadable: …>`).
 - [ ] Connector on `Microsoft.Data.SqlClient`: `sql` auth; `encrypt`, `trustServerCertificate`, `instanceName`, `applicationIntent` from the DSN; `MaxPoolSize`. Connections open on first use. A failure gives `SOURCE_UNAVAILABLE` with the source id, reason and redacted DSN, and the next call tries again (FR-1.4). Engine version check on first connect (2016+, A-5).
 - [ ] **`execute_sql`**: statements in order; the `MaxRows + 1` probe, then cancel (FR-4.2); `QueryTimeout` through `CommandTimeout` and the token (FR-4.3); on `TIMEOUT` the command is cancelled and the connection discarded; MCP cancellation reaches `DbCommand.Cancel()` (FR-6). `PRINT` and info messages go into `messages`.
 - [ ] **Layer 2**: an explicit transaction that is always rolled back. The escape check of FR-4.1: `CURRENT_TRANSACTION_ID()` and `@@TRANCOUNT` before and after the batch on the same connection. An id that changed gives `READONLY_VIOLATION`, except after an error with `@@TRANCOUNT` 0, where the database's own error is returned. The connection is discarded in both cases. Tested below layer 1 (the classifier bypassed) with the S2 cases, including a failed conversion that must not be reported as a violation.
@@ -150,6 +161,8 @@ No database in this slice: everything is unit-tested, so M1.3 and M1.4 only add 
 
 ### M1.4: PostgreSQL
 
+- [ ] Npgsql's own SQL rewriting is turned off (`Npgsql.EnableSqlRewriting`): it cuts statements with a lexer of its own, which reads some strings differently from the server. `standard_conforming_strings` is set to `on` for each connection, since the lexer relies on it.
+- [ ] Cells read by type: `numeric` beyond .NET's decimal and `NaN`, `interval` with months, arrays with `NULL`, dates before Christ, `timetz` (gets a made-up date today), and `infinity` (shown as year 9999 today).
 - [ ] Connector on `Npgsql`: `postgres://` and `postgresql://`; the four `sslmode` values (FR-1.2); `sslrootcert`; `search_path`.
 - [ ] Layer 2: `BEGIN TRANSACTION READ ONLY` per execution; `SET LOCAL statement_timeout` (FR-4.3). `NOTICE`s go into `messages`.
 - [ ] `search_objects`: `pg_catalog`, `obj_description` / `col_description`, `reltuples`.

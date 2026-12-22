@@ -55,7 +55,7 @@ public sealed class ConfigTests : IDisposable
         Assert.Contains("supported on Windows only", Assert.Single(linux.Errors));
     }
 
-    private static string RepoRoot()
+    internal static string RepoRoot()
     {
         var dir = AppContext.BaseDirectory;
         while (!File.Exists(Path.Combine(dir, "MeowQuery.slnx"))) dir = Path.GetDirectoryName(dir)!;

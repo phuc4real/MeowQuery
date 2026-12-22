@@ -1,0 +1,159 @@
+# Allowed
++ SELECT 1
++ WITH x AS (SELECT 1 AS a) SELECT * FROM x
++ WITH RECURSIVE x(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM x WHERE n < 3) SELECT * FROM x
++ VALUES (1), (2)
++ TABLE t
++ SHOW search_path
++ EXPLAIN SELECT 1
++ EXPLAIN (FORMAT JSON) SELECT 1
++ EXPLAIN VERBOSE DELETE FROM t
++ EXPLAIN SELECT analyze FROM t
++ (SELECT 1) UNION (SELECT 2)
++ SELECT delete, update FROM t
++ SELECT count(delete) FROM t
++ SELECT t.into FROM t
++ SELECT "into", "delete" FROM t
++ SELECT 'DROP TABLE t; COMMIT'
++ SELECT E'it\\'s; DROP TABLE t'
++ SELECT E'a'\n'\\'; DROP TABLE t; --'
++ SELECT $$DROP TABLE t; DELETE$$
++ SELECT $a$ $$ ; DROP TABLE t; $a$
++ SELECT $\u00A0$ ' ; $\u00A0$
++ SELECT 1 /* /* ; DROP */ TABLE */ + 1
++ SELECT data->>'a', data @> '{}', data #>> '{a}' FROM t
++ EXPLAIN (SELECT analyze FROM t)
++ SELECT 1_000, 1_0.5
++ SELECT 1::int, 1e-5, .5, arr[1:2] FROM t
++ SELECT * FROM t WHERE id = $1
++ SELECT extract(year FROM now()), current_setting('x')
++ SELECT 1; SELECT 2
+# Writes
+- INSERT INTO t VALUES (1)
+- UPDATE t SET v = 1
+- DELETE FROM t
+- MERGE INTO t USING u ON t.id = u.id WHEN MATCHED THEN DELETE
+- TRUNCATE t
+- CREATE TABLE x (a int)
+- CREATE TABLE x AS SELECT 1
+- ALTER TABLE t ADD c int
+- DROP TABLE t
+- GRANT SELECT ON t TO public
+- REVOKE SELECT ON t FROM public
+- COMMENT ON TABLE t IS 'x'
+- REINDEX TABLE t
+- REFRESH MATERIALIZED VIEW v
+- CLUSTER t
+- VACUUM
+- VACUUM FULL t
+- ANALYZE t
+- IMPORT FOREIGN SCHEMA s FROM SERVER x INTO y
+- SELECT * INTO x FROM t
+- SELECT 1 INTO TEMP x
+- WITH x AS (INSERT INTO t VALUES (1) RETURNING v) SELECT * FROM x
+- WITH x AS (UPDATE t SET v = 1 RETURNING v) SELECT * FROM x
+- WITH x AS (UPDATE "t" SET v = 1 RETURNING v) SELECT * FROM x
+- WITH x AS (DELETE FROM t RETURNING v) SELECT * FROM x
+- WITH x AS (/**/dElEtE/**/FROM t RETURNING v) SELECT * FROM x
+- WITH x AS MATERIALIZED (DELETE FROM t RETURNING v) SELECT * FROM x
+- WITH x AS (MERGE INTO t USING u ON true WHEN MATCHED THEN DELETE RETURNING 1) SELECT * FROM x
+- WITH x AS (SELECT 1) DELETE FROM t
+- WITH x AS (SELECT 1) UPDATE t SET v = 1
+- WITH x AS (SELECT 1) INSERT INTO t SELECT 1
+- WITH x AS (WITH y AS (SELECT 1) DELETE FROM t RETURNING 1) SELECT * FROM x
+- SELECT 1; DROP TABLE t
+- SELECT 1;DROP TABLE t;
+- ;;DROP TABLE t
+- (DELETE FROM t)
+- WITH RECURSIVE x(n) AS (SELECT 1) SEARCH DEPTH FIRST BY n SET ord DELETE FROM t
+- WITH RECURSIVE x(n) AS (SELECT 1) CYCLE n SET c USING path UPDATE t SET v = 99
+- WITH a AS (WITH RECURSIVE x(n) AS (SELECT 1) SEARCH BREADTH FIRST BY n SET ord DELETE FROM t RETURNING 1) SELECT * FROM a
+# Running what is explained
+- EXPLAIN ANALYZE DELETE FROM t
+- EXPLAIN ANALYSE SELECT 1
+- EXPLAIN (ANALYZE) DELETE FROM t
+- EXPLAIN (COSTS OFF, ANALYZE TRUE) DELETE FROM t
+- EXPLAIN ("analyze") DELETE FROM t
+- EXPLAIN (\nanalyze\n) SELECT 1
+- EXPLAIN (U&"\\0061nalyze") INSERT INTO t VALUES (1)
+- EXPLAIN (SUMMARY values, ANALYZE) DELETE FROM t
+- EXPLAIN (update, ANALYZE) DELETE FROM t
+- EXPLAIN ANALYZE VERBOSE SELECT 1
+- EXPLAIN/**/ANALYZE SELECT 1
+# Transaction control and session state
+- COMMIT
+- COMMIT; DROP TABLE t
+- ROLLBACK; DROP TABLE t; BEGIN
+- BEGIN
+- START TRANSACTION READ WRITE
+- SAVEPOINT s
+- RELEASE SAVEPOINT s
+- END
+- ABORT
+- PREPARE TRANSACTION 'x'
+- SET TRANSACTION READ WRITE
+- SET transaction_read_only = off
+- SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE
+- SET default_transaction_read_only TO off
+- RESET ALL
+- DISCARD ALL
+- SET ROLE postgres
+- SELECT set_config('transaction_read_only', 'off', false)
+- SELECT "set_config"('transaction_read_only', 'off', false)
+- SELECT pg_catalog.set_config('transaction_read_only', 'off', false)
+- SELECT U&"set\\005fconfig"('a', 'b', false)
+- LOCK TABLE t
+- LISTEN c
+- UNLISTEN c
+- NOTIFY c
+# Code, files, server
+- CALL p()
+- DO $$BEGIN DELETE FROM t; END$$
+- EXECUTE q
+- PREPARE q AS DELETE FROM t
+- DEALLOCATE q
+- DECLARE c CURSOR FOR SELECT 1
+- FETCH 1 FROM c
+- COPY t FROM STDIN
+- COPY t TO PROGRAM 'sh'
+- COPY (SELECT 1) TO '/tmp/x'
+- LOAD 'x'
+- CHECKPOINT
+- ALTER SYSTEM SET x = 1
+- SECURITY LABEL ON TABLE t IS 'x'
+- CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC DELETE FROM t; SELECT 1; END
+- SELECT pg_terminate_backend(1)
+- SELECT PG_TERMINATE_BACKEND (1)
+- SELECT "pg_terminate_backend"/**/(1)
+- SELECT pg_cancel_backend(1)
+- SELECT pg_reload_conf()
+- SELECT pg_advisory_lock(1)
+- SELECT pg_try_advisory_lock(1)
+- SELECT dblink_exec('x', 'DELETE FROM t')
+- SELECT * FROM dblink('x', 'DELETE FROM t') AS x(a int)
+- SELECT lo_export(1, '/tmp/x')
+- SELECT nextval('s')
+- SELECT setval('s', 1)
+- SELECT query_to_xml('DELETE FROM t', true, true, '')
+- SELECT pg_stat_reset()
+- SELECT * FROM ts_stat('SELECT pg_advisory_lock(1)')
+- SELECT ts_rewrite('a'::tsquery, 'SELECT 1')
+- SELECT pg_logical_emit_message(false, 'a', 'b')
+# Lexing
+- SELECT 'a\\'; DROP TABLE t; --'
+- SELECT 'a'\n'\\'; DROP TABLE t; --'
+- SELECT E'a\\\\'; DROP TABLE t; --'
+- SELECT $a$ x $a$; DROP TABLE t
+- SELECT $A$ $a$; DROP TABLE t; $A$; DROP TABLE t
+- SELECT 1 a$$; DROP TABLE t; --$$
+- SELECT $\u00A0$ ' $\u00A0$; DROP TABLE t; --'
+- -- x\rDROP TABLE t
+- -- x\nDROP TABLE t
+- /* /* */ */ DROP TABLE t
+- SELECT '/*'; DROP TABLE t; SELECT '*/'
+- SELECT 1from t
+- SELECT 'open
+- SELECT $$open
+- SELECT "open
+- SELECT 1 /* /* */
+- [a]

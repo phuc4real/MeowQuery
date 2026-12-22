@@ -25,6 +25,7 @@
 | v1.0.4 | Spike S2 findings in FR-4.1 (SQL Server layer 2): `COMMIT`/`ROLLBACK` inside the user's SQL escape the rolled-back transaction, some `DBCC` and `CHECKPOINT` act outside it, `ApplicationIntent=ReadOnly` does nothing without an AG. Adds the `@@TRANCOUNT` escape check |
 | v1.0.5 | **FR-4.1 escape check fixed:** the transaction id is compared before and after the batch, because `@@TRANCOUNT` alone misses `COMMIT; …; BEGIN TRAN` and flags ordinary errors that roll back (spike S2, second part). **MeowHub re-check** against `fac3957`: a timed-out call is cancelled at the server (O-5 answered on MeowHub's side), the end client's name arrives in `_meta` (O-6 closed, `endClient` in FR-11.2), only likely secrets are ticked Secret on import (R-11 lower). The first real database is a SQL Server one (D-25) |
 | v1.0.6 | Config details settled while building M1.1: `${VAR}` in a DSN's user or password is taken as it is (FR-5.3); an unknown setting is an error (FR-5.4); a flag wins over the other flag's variable (FR-5.1); a config error exits with code 2 (FR-1.4) |
+| v1.0.7 | Read-only classifier settled while building M1.2, checked against real servers (FR-4.1): SQL Server's help procedures by exact name instead of `sp_help*`, which let a user's own `sp_help_mine` write; refused words count anywhere in T-SQL, which needs no `;`; a list of refused PostgreSQL functions. Statement splitting and result details (FR-2.3, FR-4.4). Until masking is built, `Masking.Enabled: true` refuses to start (FR-10.4) |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -269,9 +270,10 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 **FR-2.3 `execute_sql`**
 - Input: `sql` (string, required).
 - Runs one or more `;`-separated statements in order. Splitting uses an engine-aware lexer that respects strings, `[brackets]`, `"identifiers"`, comments, and PostgreSQL `$tag$` quoting.
+- **SQL Server exceptions to the `;` split:** a `BEGIN … END` block, a module's body (`CREATE PROCEDURE …`), `IF …; ELSE …`, and everything from a `DECLARE` on stay one statement, because a cut would change or break them. PostgreSQL's `BEGIN ATOMIC … END` body also stays whole.
 - Returns one result entry per statement: `columns`, `rows`, `count` (rows returned or affected), and `truncated`.
 - SQL Server `PRINT` / info messages and PostgreSQL `NOTICE`s are returned in `messages`.
-- Duplicate column names get the suffixes `_1`, `_2`, as in DBHub **[Fact]**.
+- Duplicate column names get the suffixes `_1`, `_2`, as in DBHub **[Fact]**: the first keeps its name. A column without a name is `column_<position>`.
 - `BEGIN` / `COMMIT` / `ROLLBACK` are allowed only on tools that are not read-only.
 - **SQL Server `GO`:**
   - v1.0 rejects any line containing only `GO` with `VALIDATION_ERROR` ("`GO` batch separator is supported from v1.1"). Nothing is executed.
@@ -374,15 +376,19 @@ Rules for `analyze = true`:
 
 - **Layer 1, statement classifier:**
   - An engine-aware tokenizer strips comments and literals, splits statements, and checks each statement against an allow-list.
-  - Allowed on all engines: `SELECT`, `WITH` (with no data-modifying CTE), `EXPLAIN` (without `ANALYZE`), and `VALUES`.
+  - Allowed on all engines: `SELECT`, `WITH` (with no data-modifying CTE or statement), and `VALUES`.
   - Allowed per engine:
-    - SQL Server: `sp_help*`, `sp_columns`.
-    - PostgreSQL: `SHOW`, `TABLE`.
+    - SQL Server: `sp_columns` and the built-in `sp_help…` procedures, **by exact name** and with plain arguments only. A pattern is not enough: anyone can create a procedure called `sp_help_mine`.
+    - PostgreSQL: `SHOW`, `TABLE`, `EXPLAIN` (without `ANALYZE`). On SQL Server, `EXPLAIN` alone would call a procedure of that name.
     - SQLite: an allow-list of read-only `PRAGMA`s.
   - Rejected:
     - `SELECT … INTO`, `EXEC`/`CALL` (except allow-listed system procedures), and session `SET` statements that change read-only state.
     - `COPY … FROM`, `ATTACH`, `VACUUM`.
     - All DDL, DML and DCL.
+    - SQL Server: `OPENROWSET`, `OPENQUERY`, `OPENDATASOURCE`, `NEXT VALUE FOR`.
+    - PostgreSQL: calls to functions that act outside the transaction or run SQL held in a string (`set_config`, `pg_terminate_backend`, `dblink…`, `lo_export`, `nextval`, `query_to_xml`, `ts_stat`…). This list is best effort. Names written as `U&"…"` are refused, since their escapes could spell any of these.
+    - PostgreSQL: in a statement with `WITH`, a column called `insert`, `update`, `delete` or `merge` needs quotes when a word follows it.
+  - **T-SQL needs no `;` between statements** (`SELECT 1 DELETE t` is two), so a refused reserved word is refused wherever it stands outside quotes, strings and comments. A number that runs into a word (`1INSERT`) gives `VALIDATION_ERROR`.
 - **Layer 2, engine enforcement:**
 
 | Engine | Mechanism | Caveat |
@@ -417,6 +423,9 @@ Rules for `analyze = true`:
 - **Row-aware truncation:** when the next row would pass the cap, MeowQuery stops adding rows and sets `truncated: true` and `truncated_reason: "size"`. Row-limit truncation sets `truncated_reason: "max_rows"`. The output is always valid JSON, never cut mid-value.
 - Cell values longer than 4,000 characters are shortened with a `…[truncated N chars]` marker.
 - Binary values are returned as `<binary:N bytes>`.
+- `sql` in a result entry is shortened after 500 characters. Statements and messages that no longer fit are counted in `statements_left_out` and `messages_left_out`.
+- A number that a JSON reader would round (past 2^53, or a decimal with too many digits) is returned as a string.
+- A value the driver can't read becomes `<unreadable: type>` and doesn't fail the query. A database's error message is shortened like a cell.
 
 **AC**
 - [ ] A read-only corpus of ≥ 200 write and bypass attempts per engine yields zero successful writes. It includes comment-hidden DML, data-modifying CTEs, `SELECT INTO`, stacked statements, and case/unicode tricks.
@@ -660,6 +669,7 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
   - Expressions bypass masking, e.g. `UPPER(email)`, `email + ''`, `CAST(...)`. So do predicates used for inference, such as `WHERE email LIKE 'a%'`.
   - DB error messages are not redacted.
   - These limitations are why the release gate in §5.3 exists.
+- **Until masking is built (M3.1), `Masking.Enabled: true` is refused at startup**, so nobody takes unmasked rows for masked ones **[Decision, 2026-12-22]**.
 - When masking is enabled, startup logs this notice: "Masking is best-effort in v1.0 — do not use with real PII."
 
 **FR-10.5 Strict mode — v1.1.**

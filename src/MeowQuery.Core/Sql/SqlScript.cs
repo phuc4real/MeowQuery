@@ -1,0 +1,83 @@
+namespace MeowQuery.Core.Sql;
+
+/// <param name="Text">From its first token to its last, without the ';'.</param>
+public sealed record SqlStatement(string Text, IReadOnlyList<SqlToken> Tokens);
+
+/// <summary>Cuts a call's SQL into statements at ';' (FR-2.3).</summary>
+public static class SqlScript
+{
+    /// <exception cref="ToolException">SQL that must not reach the database: malformed, a GO line, or a write on a read-only tool.</exception>
+    public static IReadOnlyList<SqlStatement> Parse(string sql, SqlDialect dialect, bool readOnly)
+    {
+        var tokens = SqlLexer.Tokenize(sql, dialect);
+        if (dialect.IsTSql && HasGoLine(sql, tokens))
+            throw new ToolException(ErrorCodes.Validation, "`GO` batch separator is supported from v1.1. Send each batch in its own call. Nothing was executed.");
+        var statements = Split(sql, tokens, dialect);
+        if (statements.Count == 0) throw new ToolException(ErrorCodes.Validation, "The SQL has no statement.");
+        if (readOnly)
+            foreach (var statement in statements) ReadOnlyCheck.Check(statement, dialect);
+        return statements;
+    }
+
+    private static bool HasGoLine(string sql, List<SqlToken> tokens)
+    {
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (!tokens[i].Is("GO") || (i > 0 && !LineBreakBetween(tokens[i - 1], tokens[i]))) continue;
+            var last = i + 1 < tokens.Count && tokens[i + 1].Kind == SqlTokenKind.Number && !LineBreakBetween(tokens[i], tokens[i + 1]) ? i + 1 : i;
+            if (last + 1 == tokens.Count || tokens[last + 1].IsSymbol(';') || LineBreakBetween(tokens[last], tokens[last + 1])) return true;
+        }
+        return false;
+
+        bool LineBreakBetween(SqlToken a, SqlToken b) => sql.AsSpan(a.End, b.Start - a.End).IndexOfAny('\r', '\n') >= 0;
+    }
+
+    private static List<SqlStatement> Split(string sql, List<SqlToken> tokens, SqlDialect dialect)
+    {
+        var statements = new List<SqlStatement>();
+        var first = 0;
+        var depth = 0;
+        var declares = false;
+        for (var i = 0; i <= tokens.Count; i++)
+        {
+            if (i < tokens.Count)
+            {
+                depth = Depth(i);
+                declares |= tokens[i].Is("DECLARE");
+                if (!tokens[i].IsSymbol(';') || depth > 0 || KeepsGoing(i)) continue;
+            }
+            if (i > first) statements.Add(new SqlStatement(sql[tokens[first].Start..tokens[i - 1].End], tokens[first..i]));
+            first = i + 1;
+            depth = 0;
+            declares = false;
+        }
+        return statements;
+
+        // Inside BEGIN … END a ';' doesn't end the statement. In PostgreSQL only a CREATE FUNCTION body has one (BEGIN ATOMIC).
+        int Depth(int i)
+        {
+            var token = tokens[i];
+            if (token.Is("BEGIN"))
+            {
+                var next = i + 1 < tokens.Count ? tokens[i + 1] : default;
+                var block = dialect.IsTSql
+                    ? !(next.Is("TRAN") || next.Is("TRANSACTION") || next.Is("DISTRIBUTED") || next.Is("DIALOG") || next.Is("CONVERSATION"))
+                    : tokens[first].Is("CREATE") && next.Is("ATOMIC");
+                return block ? depth + 1 : depth;
+            }
+            if (depth > 0 && token.Is("CASE")) return depth + 1;
+            return depth > 0 && token.Is("END") && !(i + 1 < tokens.Count && tokens[i + 1].Is("CONVERSATION")) ? depth - 1 : depth;
+        }
+
+        // T-SQL that a cut would change: a module's body, a variable's life, IF … ; ELSE. DECLARE and IF may follow another
+        // statement with no ';'. A read-only tool refuses these words anywhere, so nothing hides in the longer statement.
+        bool KeepsGoing(int i)
+        {
+            if (!dialect.IsTSql || i + 1 >= tokens.Count) return false;
+            var start = tokens[first];
+            if (declares || tokens[i + 1].Is("ELSE")) return true;
+            return (start.Is("CREATE") || start.Is("ALTER"))
+                && tokens.Skip(first + 1).Take(3).Any(t => t.Is("PROC") || t.Is("PROCEDURE") || t.Is("FUNCTION") || t.Is("TRIGGER"));
+        }
+    }
+}

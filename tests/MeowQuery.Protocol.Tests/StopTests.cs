@@ -27,7 +27,7 @@ public sealed class StopTests
     {
         var config = ConfigLoader.Load(new ConfigInput(new Dictionary<string, string>(), Dsn: "postgres://u@h")).Config!;
         Pipe input = new(), output = new();
-        var host = McpHost.RunAsync(new ToolRegistry(config), execute, input.Reader.AsStream(), output.Writer.AsStream(), LogLevel.Warning);
+        var host = McpHost.RunAsync(new ToolRegistry(config), execute, new Redactor(config.Sources), input.Reader.AsStream(), output.Writer.AsStream(), LogLevel.Warning);
         return (host, input, output);
     }
 

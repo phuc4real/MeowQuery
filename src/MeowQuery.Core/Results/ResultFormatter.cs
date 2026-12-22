@@ -1,0 +1,163 @@
+using System.Buffers;
+using System.Data.Common;
+using System.Text;
+using System.Text.Json;
+using MeowQuery.Core.Tools;
+
+namespace MeowQuery.Core.Results;
+
+/// <summary>Builds the answer of one <c>execute_sql</c> call (FR-9.1) while its rows arrive, and never lets it pass the size cap:
+/// each piece is measured before it is added, so the JSON is always whole (FR-4.4).</summary>
+public sealed class ResultFormatter
+{
+    private const int MaxSqlEcho = 500;
+
+    /// <summary>For the end of a statement and of the answer.</summary>
+    private const int Reserve = 200;
+
+    private readonly int _maxChars;
+    private readonly int _maxRows;
+    private readonly StringBuilder _statements = new();
+    private readonly StringBuilder _messages = new();
+    private readonly string _head;
+    private int _pending;
+    private int _statementsLeftOut;
+    private int _messagesLeftOut;
+
+    /// <param name="maxRows">0 is no limit.</param>
+    public ResultFormatter(string sourceId, int maxRows, int maxChars)
+    {
+        _maxChars = maxChars;
+        _maxRows = maxRows;
+        _head = $$"""{"success":true,"data":{"source_id":{{Json(j => j.WriteStringValue(sourceId))}},"statements":[""";
+    }
+
+    /// <summary>Counts the result set being read too: a message can arrive between its rows.</summary>
+    private int Room => _maxChars - Reserve - _head.Length - _statements.Length - _messages.Length - _pending;
+
+    /// <summary>Adds one result set, reading no more rows than it needs. When it returns true rows were left unread, and the
+    /// caller cancels the command.</summary>
+    public async Task<bool> AddRowsAsync(string sql, DbDataReader reader, CancellationToken ct)
+    {
+        var entry = new StringBuilder(Json(j =>
+        {
+            j.WriteStartObject();
+            j.WriteString("sql", CellWriter.Shorten(sql, MaxSqlEcho));
+            j.WriteStartArray("columns");
+            foreach (var name in ColumnNames(reader)) j.WriteStringValue(name);
+            j.WriteEndArray();
+            j.WriteEndObject();
+        }));
+        entry.Length--;
+        entry.Append(",\"rows\":[");
+
+        var rows = 0;
+        string? reason = null;
+        if (entry.Length > Room)
+        {
+            // Not even the column names fit.
+            entry.Clear().Append("{\"columns\":[],\"rows\":[");
+            reason = "size";
+        }
+        _pending = entry.Length;
+        while (reason is null && await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            if (_maxRows > 0 && rows == _maxRows)
+            {
+                reason = "max_rows";
+                break;
+            }
+            var row = Json(j =>
+            {
+                j.WriteStartArray();
+                for (var i = 0; i < reader.FieldCount; i++) CellWriter.Write(j, CellWriter.Read(reader, i));
+                j.WriteEndArray();
+            });
+            if (row.Length + 1 > Room)
+            {
+                reason = "size";
+                break;
+            }
+            if (rows++ > 0) entry.Append(',');
+            entry.Append(row);
+            _pending = entry.Length;
+        }
+        _pending = 0;
+        entry.Append("],\"count\":").Append(rows).Append(",\"truncated\":").Append(reason is null ? "false" : "true");
+        if (reason is not null) entry.Append(",\"truncated_reason\":\"").Append(reason).Append('"');
+        AddStatement(entry.Append('}').ToString());
+        return reason is not null;
+    }
+
+    /// <summary>A statement that returned no result set.</summary>
+    /// <param name="affected">Null when the engine doesn't say, as for DDL.</param>
+    public void AddAffected(string sql, int? affected) => AddStatement(Json(j =>
+    {
+        j.WriteStartObject();
+        j.WriteString("sql", CellWriter.Shorten(sql, MaxSqlEcho));
+        j.WriteStartArray("columns");
+        j.WriteEndArray();
+        j.WriteStartArray("rows");
+        j.WriteEndArray();
+        if (affected is { } n) j.WriteNumber("count", n);
+        else j.WriteNull("count");
+        j.WriteBoolean("truncated", false);
+        j.WriteEndObject();
+    }));
+
+    /// <summary>PRINT output, a NOTICE.</summary>
+    public void AddMessage(string text)
+    {
+        var message = Json(j => j.WriteStringValue(CellWriter.Shorten(text)));
+        if (message.Length + 1 > Room)
+        {
+            _messagesLeftOut++;
+            return;
+        }
+        if (_messages.Length > 0) _messages.Append(',');
+        _messages.Append(message);
+    }
+
+    public ToolResponse Complete()
+    {
+        var answer = new StringBuilder(_head).Append(_statements).Append("],\"messages\":[").Append(_messages).Append(']');
+        if (_statementsLeftOut > 0) answer.Append(",\"statements_left_out\":").Append(_statementsLeftOut);
+        if (_messagesLeftOut > 0) answer.Append(",\"messages_left_out\":").Append(_messagesLeftOut);
+        return new ToolResponse(answer.Append("}}").ToString(), false);
+    }
+
+    private void AddStatement(string entry)
+    {
+        // The end of the entry comes out of the reserve only once, so it is checked again here for the next statements.
+        if (entry.Length + 1 > Room + Reserve / 2)
+        {
+            _statementsLeftOut++;
+            return;
+        }
+        if (_statements.Length > 0) _statements.Append(',');
+        _statements.Append(entry);
+    }
+
+    /// <summary>Unnamed columns get their position; a repeated name gets _1, _2 (FR-2.3).</summary>
+    private static List<string> ColumnNames(DbDataReader reader)
+    {
+        var names = Enumerable.Range(0, reader.FieldCount).Select(i => reader.GetName(i) is { Length: > 0 } name ? name : $"column_{i + 1}").ToList();
+        var taken = new HashSet<string>(names, StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < names.Count; i++)
+        {
+            if (seen.Add(names[i])) continue;
+            var n = 1;
+            while (!taken.Add($"{names[i]}_{n}")) n++;
+            names[i] = $"{names[i]}_{n}";
+        }
+        return names;
+    }
+
+    private static string Json(Action<Utf8JsonWriter> write)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var json = new Utf8JsonWriter(buffer, ToolResponse.Options)) write(json);
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+}

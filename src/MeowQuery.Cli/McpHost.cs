@@ -1,4 +1,7 @@
+using System.Data.Common;
 using System.Text.Json;
+using MeowQuery.Core;
+using MeowQuery.Core.Configuration;
 using MeowQuery.Core.Tools;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -18,7 +21,7 @@ internal static class McpHost
 {
     private static readonly TimeSpan StopGrace = TimeSpan.FromMilliseconds(500);
 
-    public static async Task RunAsync(ToolRegistry registry, ToolExecutor execute, Stream input, Stream output, LogLevel logLevel, Action<ILogger>? onStart = null)
+    public static async Task RunAsync(ToolRegistry registry, ToolExecutor execute, Redactor redactor, Stream input, Stream output, LogLevel logLevel, Action<ILogger>? onStart = null)
     {
         using var stop = new CancellationTokenSource();
         // A call that is slow to cancel is left behind after this, or the SDK would wait for it past the 1 s of FR-6.
@@ -40,7 +43,7 @@ internal static class McpHost
                 var name = context.Params?.Name ?? "";
                 var tool = registry.Find(name) ?? throw new McpProtocolException($"Unknown tool: '{name}'", McpErrorCode.InvalidParams);
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(callToken, stop.Token);
-                var response = await CallAsync(execute, tool, context.Params?.Arguments ?? new Dictionary<string, JsonElement>(), log!, linked.Token, abandon.Token).ConfigureAwait(false);
+                var response = await CallAsync(execute, tool, context.Params?.Arguments ?? new Dictionary<string, JsonElement>(), log!, redactor, linked.Token, abandon.Token).ConfigureAwait(false);
                 return new CallToolResult { Content = [new TextContentBlock { Text = response.Json }], IsError = response.IsError };
             });
 
@@ -74,7 +77,7 @@ internal static class McpHost
 
     /// <summary>Never throws: the SDK would log the stack trace of a cancelled call.</summary>
     private static async Task<ToolResponse> CallAsync(
-        ToolExecutor execute, ToolDefinition tool, IDictionary<string, JsonElement> arguments, ILogger log, CancellationToken ct, CancellationToken abandon)
+        ToolExecutor execute, ToolDefinition tool, IDictionary<string, JsonElement> arguments, ILogger log, Redactor redactor, CancellationToken ct, CancellationToken abandon)
     {
         try
         {
@@ -87,9 +90,10 @@ internal static class McpHost
         }
         catch (Exception e)
         {
+            var response = ToolResponse.From(e, redactor);
             // Only the type: a message may hold SQL text, data or a connection string.
-            log.LogError("Call to {Tool} failed unexpectedly: {Type}", tool.Name, e.GetType().FullName);
-            return ToolResponse.Error(ErrorCodes.Internal, "Unexpected error. MeowQuery's log (stderr) names it.");
+            if (e is not (ToolException or DbException or TimeoutException)) log.LogError("Call to {Tool} failed unexpectedly: {Type}", tool.Name, e.GetType().FullName);
+            return response;
         }
     }
 
