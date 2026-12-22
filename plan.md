@@ -207,10 +207,14 @@ First real use done (2026-12-22). **M1 is done.**
 
 ### M2: `explain_sql`
 
-- [ ] Estimated plans (FR-2.5): `SET SHOWPLAN_XML ON` and `EXPLAIN (FORMAT JSON)`. Always under read-only enforcement; never executes.
+- [x] **S3 explain mechanics** (`docs/spikes/s3-explain.md`, `spikes/S3.ExplainMechanics`): what runs under `SHOWPLAN_XML` and `EXPLAIN`, what `STATISTICS XML` and `EXPLAIN ANALYZE` give in a rolled-back transaction, the permissions each needs, and whether SHOWPLAN leaks through the pool. SQL Server 2022, PostgreSQL 13 and 17.
+- **Decisions (owner, 2026-12-22):** an estimated plan may be asked for a write (`INSERT`/`UPDATE`/`DELETE`/`MERGE`) on any tool, read-only included, since nothing runs (S3: nothing did, transaction control and `SET` included); layer 2 and the escape check still apply. `explain_sql` takes exactly one `SELECT`/`WITH`/`INSERT`/`UPDATE`/`DELETE`/`MERGE` statement in both modes; anything else is `VALIDATION_ERROR`.
+- [ ] Estimated plans (FR-2.5): `SET SHOWPLAN_XML ON` and `EXPLAIN (FORMAT JSON)` inside layer 2 (`READ ONLY` on PostgreSQL); never executes. On SQL Server the escape check runs after `SHOWPLAN_XML OFF` (S3: with it on, the check's `SELECT` returns a plan).
 - [ ] `analyze = true`: only on writable tools (`READONLY_VIOLATION` otherwise); exactly one `SELECT`/`WITH`/`INSERT`/`UPDATE`/`DELETE`/`MERGE`; the rolled-back transaction per engine; rows discarded; `QueryTimeout` applies.
 - [ ] Large plans (FR-2.5): whole up to `MaxResponseChars`; above that, JSON plans cut at a node boundary, XML plans cut as text, `truncated_reason: "size"`.
-- Tests: FR-2.5 AC on SQL Server and PostgreSQL; row counts before and after for `analyze = false`; data unchanged after `UPDATE`/`DELETE` with `analyze = true`; a plan larger than the cap.
+- [ ] SQL Server: every plan result set of a statement goes into `plan`, in order (S3: a trigger adds its own). Error 262 tells to `GRANT SHOWPLAN`; 229 / 42501 on a plan of a write say the login needs that right even for a plan. README: `GRANT SHOWPLAN` for SQL Server logins.
+- Tests: FR-2.5 AC on SQL Server and PostgreSQL; row counts before and after for `analyze = false`, writes included; data unchanged after `UPDATE`/`DELETE` with `analyze = true`; a plan larger than the cap (forced small `MaxResponseChars`); the S3 cases (transaction control and `SET` under SHOWPLAN, a throwing `INSTEAD OF` trigger, a login without SHOWPLAN, `$1` on PostgreSQL).
+- Manual: on the `kiri` test database, with a second login that may write for `analyze`.
 
 ### M3.1: Masking
 
