@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using MeowQuery.Protocol.Tests;
 using Microsoft.Data.SqlClient;
+using Microsoft.Data.Sqlite;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -88,7 +89,7 @@ public abstract class HostTests(PostgresFixture postgres, ITestOutputHelper outp
         var answer = await server.AskAsync($$$$"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"execute_sql","arguments":{"sql":"{{{{query}}}}"}}}""");
         var (_, _, stdout, stderr) = await server.CloseAsync();
         var audit = server.Audit();
-        Assert.Matches("""maskedColumns":\["(dbo|public)\.t\.name"\]""", audit);
+        Assert.Matches("""maskedColumns":\["(dbo|public|main)\.t\.name"\]""", audit);
         // The SDK escapes what isn't ASCII, so the letters around it count too.
         Assert.Matches(@"rows\\?.*\*\*\*", answer);
         Assert.All([answer, stdout, stderr, audit], text => { Assert.DoesNotContain("một", text); Assert.DoesNotContain("u1ED9", text, StringComparison.OrdinalIgnoreCase); });
@@ -117,5 +118,27 @@ public sealed class PostgresHostTests(PostgresFixture server, ITestOutputHelper 
         var s = db.Settings;
         await HostAsync($"postgres://{s.Username}:${{{SecretName}}}@{s.Host}:{s.Port}/{s.Database}?sslmode=require", s.Password!, "SELECT pg_sleep(60)",
             async () => (int)await db.ScalarAsync<long>("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND query = 'SELECT pg_sleep(60)'"));
+    }
+}
+
+public sealed class SqliteHostTests(PostgresFixture postgres, ITestOutputHelper output) : HostTests(postgres, output)
+{
+    [Fact]
+    public async Task Works_hosted()
+    {
+        using var db = new SqliteDatabase();
+        // It has no password. The one given is only looked for in what comes out.
+        await HostAsync($"sqlite:///{db.Path.Replace('\\', '/')}", Guid.NewGuid().ToString("N"),
+            "UPDATE t SET v = v WHERE (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c) > 0", () => Task.FromResult(Locked(db.Path) ? 1 : 0));
+    }
+
+    /// <summary>A write holds the database's one write lock from its start to its end.</summary>
+    private static bool Locked(string path)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, DefaultTimeout = 1 }.ConnectionString);
+        connection.Open();
+        // The command would wait for the lock, a second at least.
+        SQLitePCL.raw.sqlite3_exec(connection.Handle!, "BEGIN IMMEDIATE");
+        return SQLitePCL.raw.sqlite3_get_autocommit(connection.Handle!) != 0;
     }
 }
