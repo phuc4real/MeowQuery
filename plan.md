@@ -3,7 +3,7 @@
 > Builds v1.0 of `product.md` (PRD v1.0.12): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). M4 built and used on a company server, version 1.0.1, also through MeowHub: **M4 done** (2026-12-23). **M5 built** (2026-12-23), version 1.0.2, not released.
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). M4 built and used on a company server, version 1.0.1, also through MeowHub: **M4 done** (2026-12-23). **M5 done, v1.0.2 released** (2026-12-23).
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -294,6 +294,7 @@ Built (2026-12-23). 1,427 tests on Windows (Core 1,084, integration 302, protoco
 - **Demo:** 10 tables and a view, made in memory by `demo/demo.sql` instead of a database file in the repository. Tried with the tool installed from a local feed into a folder of its own.
 - **The package grew from 5 to 22 MB**: SQLite's native library for every platform.
 - **Start-up**, 11 runs each in turn on a busy machine: 1.0.1 min 572, median 843 ms; with SQLite min 592, median 898 ms.
+- **Release** (2026-12-23): tag `v1.0.2` on `5c1f2cb`, CI green, GitHub release with the tool package. It includes 1.0.1, which had none.
 - **Not tested:** SQLite sources through MeowHub, a database in WAL mode, on a network drive, or above a few MB.
 
 ## Requirement map
