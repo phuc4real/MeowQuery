@@ -320,7 +320,7 @@ The SQLite messages above, the license texts of the libraries in the package, an
   - **A test domain in containers** (Samba AD, SQL Server 2022, a Linux client): without a ticket the call gives `SOURCE_UNAVAILABLE`; after `kinit` all 3 tools work, `auth_scheme` is `KERBEROS` and `SUSER_SNAME()` the domain user. The containers are gone.
   - **Found:** on Linux the audit's `dbPrincipal` is the system's user, as FR-11.2 says, not the user of the ticket. In the README.
   - Not tried: a Windows machine in a domain.
-- [ ] SQLite and LocalDB through MeowHub itself, by the owner. The configs are in `%USERPROFILE%\.meowquery\sqlite` and `localdb`.
+- [x] **SQLite and LocalDB through MeowHub itself**, by the owner, with the released 1.0.3 (2026-12-23): Claude Code listed the tables and counted the orders on both, and the numbers were right. The audit file has the calls, from client `MeowHub` for `claude-code`, the LocalDB ones as `integrated:`. `explain_sql` was not used on this path. The configs are in `%USERPROFILE%\.meowquery\sqlite` and `localdb`.
 - [x] **Release** (2026-12-23): tag `v1.0.3` on `398d296`, CI green, GitHub release with the tool package.
 
 ## Requirement map
