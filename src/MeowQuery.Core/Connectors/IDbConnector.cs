@@ -7,11 +7,13 @@ namespace MeowQuery.Core.Connectors;
 /// <param name="ReadOnly">Layer 2 applies. Layer 1 has already seen the statements.</param>
 /// <param name="MaxRows">0 is no limit.</param>
 /// <param name="Masking">Null: masking is off.</param>
-public sealed record ExecuteRequest(IReadOnlyList<SqlStatement> Statements, bool ReadOnly, int MaxRows, int MaxResponseChars, MaskingEngine? Masking);
+/// <param name="Strict">Null: masking is off or best-effort.</param>
+public sealed record ExecuteRequest(IReadOnlyList<SqlStatement> Statements, bool ReadOnly, int MaxRows, int MaxResponseChars, MaskingEngine? Masking, StrictMasking? Strict = null);
 
 /// <param name="Statement">Checked by <see cref="SqlScript.ParseExplain"/>.</param>
 /// <param name="Analyze">Run it in a transaction that is rolled back, for the actual plan. Only on a tool that is not read-only.</param>
-public sealed record ExplainRequest(SqlStatement Statement, bool Analyze);
+/// <param name="Strict">A plan has row counts, which would answer a question about a masked value.</param>
+public sealed record ExplainRequest(SqlStatement Statement, bool Analyze, StrictMasking? Strict = null);
 
 /// <param name="Format">xml, json or text.</param>
 /// <param name="Plans">As the engine wrote them, in order. SQL Server gives one per statement that ran, a trigger's included.</param>

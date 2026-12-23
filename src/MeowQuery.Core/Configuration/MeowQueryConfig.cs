@@ -2,7 +2,9 @@ namespace MeowQuery.Core.Configuration;
 
 public enum DbEngine { SqlServer, PostgreSql, Sqlite }
 
-public enum SqlServerAuth { Sql, Integrated, Ntlm }
+/// <summary>The Entra modes get their token from Microsoft's library (D-10): from whoever is signed in on this machine, an application
+/// with a secret, or the identity of the Azure machine.</summary>
+public enum SqlServerAuth { Sql, Integrated, Ntlm, EntraDefault, EntraServicePrincipal, EntraManagedIdentity }
 
 public enum PostgresSslMode { Disable, Require, VerifyCa, VerifyFull }
 
@@ -83,6 +85,9 @@ public sealed record ToolConfig(string Name, string Source, bool ReadOnly, int? 
 public sealed class MaskingConfig
 {
     public bool Enabled { get; init; }
+
+    /// <summary>Refuse SQL that uses a masked column in any other way than to show it (FR-10.5).</summary>
+    public bool Strict { get; init; } = true;
     public string? HashSalt { get; init; }
     public bool PiiPreset { get; init; }
     public IReadOnlyList<MaskingRule> Rules { get; init; } = [];

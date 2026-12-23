@@ -35,7 +35,7 @@ var loaded = ConfigLoader.Load(options.Input);
 if (loaded.Config is not { } config) return await RefuseAsync(loaded.Errors, new Redactor([]));
 
 var warnings = loaded.Warnings.ToList();
-if (config.Masking.Enabled) warnings.Add(MaskingEngine.Notice);
+if (config.Masking.Enabled) warnings.Add(config.Masking.Strict ? MaskingEngine.StrictNotice : MaskingEngine.BestEffortNotice);
 // Nobody may take unmasked rows for masked ones (FR-10.4).
 var masks = config.Masking.PiiPreset || config.Masking.Rules.Count > 0;
 if (config.Masking.Enabled && !masks) warnings.Add("Masking.Enabled is true, but there are no Rules and no Presets, so nothing is masked");

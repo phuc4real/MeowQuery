@@ -18,16 +18,14 @@ public sealed record SqlStatement(string Text, IReadOnlyList<SqlToken> Tokens)
     }
 }
 
-/// <summary>Cuts a call's SQL into statements at ';' (FR-2.3).</summary>
+/// <summary>Cuts a call's SQL into statements at ';', and on SQL Server at a line that is only GO (FR-2.3).</summary>
 public static class SqlScript
 {
-    /// <exception cref="ToolException">SQL that must not reach the database: malformed, a GO line, or a write on a read-only tool.</exception>
+    /// <exception cref="ToolException">SQL that must not reach the database: malformed, GO with a count, or a write on a read-only tool.</exception>
     public static IReadOnlyList<SqlStatement> Parse(string sql, SqlDialect dialect, bool readOnly)
     {
         var tokens = SqlLexer.Tokenize(sql, dialect);
-        if (dialect.IsTSql && HasGoLine(sql, tokens))
-            throw new ToolException(ErrorCodes.Validation, "`GO` batch separator is supported from v1.1. Send each batch in its own call. Nothing was executed.");
-        var statements = Split(sql, tokens, dialect);
+        var statements = Batches(sql, tokens, dialect).SelectMany(batch => Split(sql, batch, dialect)).ToList();
         if (statements.Count == 0) throw new ToolException(ErrorCodes.Validation, "The SQL has no statement.");
         if (dialect.IsSqlite)
             foreach (var statement in statements) ReadOnlyCheck.CheckProcess(statement);
@@ -47,15 +45,23 @@ public static class SqlScript
         return statements[0];
     }
 
-    private static bool HasGoLine(string sql, List<SqlToken> tokens)
+    /// <summary>The server has no GO: it is the client that cuts there, as sqlcmd does. A comment may share its line.</summary>
+    private static IEnumerable<List<SqlToken>> Batches(string sql, List<SqlToken> tokens, SqlDialect dialect)
     {
-        for (var i = 0; i < tokens.Count; i++)
+        var first = 0;
+        for (var i = 0; dialect.IsTSql && i < tokens.Count; i++)
         {
             if (!tokens[i].Is("GO") || (i > 0 && !LineBreakBetween(tokens[i - 1], tokens[i]))) continue;
-            var last = i + 1 < tokens.Count && tokens[i + 1].Kind == SqlTokenKind.Number && !LineBreakBetween(tokens[i], tokens[i + 1]) ? i + 1 : i;
-            if (last + 1 == tokens.Count || tokens[last + 1].IsSymbol(';') || LineBreakBetween(tokens[last], tokens[last + 1])) return true;
+            var counted = i + 1 < tokens.Count && tokens[i + 1].Kind == SqlTokenKind.Number && !LineBreakBetween(tokens[i], tokens[i + 1]);
+            var last = counted ? i + 1 : i;
+            var ends = last + 1 < tokens.Count && tokens[last + 1].IsSymbol(';') && !LineBreakBetween(tokens[last], tokens[last + 1]);
+            if (!ends && last + 1 < tokens.Count && !LineBreakBetween(tokens[last], tokens[last + 1])) continue;
+            if (counted) throw new ToolException(ErrorCodes.Validation, "`GO` with a count is not supported: write the batch as often as it should run. Nothing was executed.");
+            if (ends) throw new ToolException(ErrorCodes.Validation, "`GO` must be alone on its line, without a ';'. Nothing was executed.");
+            yield return tokens[first..i];
+            first = i + 1;
         }
-        return false;
+        yield return tokens[first..];
 
         bool LineBreakBetween(SqlToken a, SqlToken b) => sql.AsSpan(a.End, b.Start - a.End).IndexOfAny('\r', '\n') >= 0;
     }

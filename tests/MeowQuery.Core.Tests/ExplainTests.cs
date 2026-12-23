@@ -49,7 +49,7 @@ public sealed class ExplainTests
     [InlineData("TRUNCATE TABLE t", "'TRUNCATE'")]
     [InlineData("VALUES (1)", "'VALUES'")]
     [InlineData("SELECT 1 TRUNCATE TABLE t", "'TRUNCATE'")]
-    [InlineData("SELECT 1\nGO", "GO")]
+    [InlineData("SELECT 1\nGO 2", "GO")]
     public void Sql_server_refuses(string sql, string because)
     {
         var e = Assert.Throws<ToolException>(() => SqlScript.ParseExplain(sql, SqlDialect.TSql));

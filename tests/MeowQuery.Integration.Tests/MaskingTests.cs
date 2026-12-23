@@ -27,7 +27,7 @@ public sealed class SqlServerMaskingTests(SqlServerFixture server, ITestOutputHe
     {
         Assert.Equal("""[["***"]]""", (await SqlAsync("SELECT hidden AS x FROM people_view", Pii)).Rows());
         Assert.Equal("""[["***"]]""", (await SqlAsync("SELECT hidden AS x FROM people_view", Rule("dev.dbo.people_view.hidden"))).Rows());
-        Assert.Equal("""[["***"]]""", (await SqlAsync("SELECT ssn INTO #copy FROM people; SELECT ssn AS x FROM #copy", Rule("dev.dbo.people.ssn"))).Rows(1));
+        Assert.Equal("""[["***"]]""", (await SqlAsync("SELECT ssn INTO #copy FROM people; SELECT ssn AS x FROM #copy", BestEffort(Rule("dev.dbo.people.ssn")))).Rows(1));
         Assert.Equal("""[["***"]]""", (await SqlAsync("INSERT people (id, ssn) OUTPUT inserted.ssn VALUES (3, '1')", Rule("dev.dbo.people.ssn"))).Rows());
     }
 
@@ -36,7 +36,7 @@ public sealed class SqlServerMaskingTests(SqlServerFixture server, ITestOutputHe
     {
         // Three rows, as the question about the origins gives one row per column.
         Assert.Equal("[[3]]", (await SqlAsync("INSERT people (id) VALUES (7), (8), (9); SELECT @@ROWCOUNT", Pii)).Rows(1));
-        Assert.Equal("""[["***"]]""", (await SqlAsync("SELECT ssn AS a INTO fresh FROM people WHERE id = 1; SELECT ssn AS x FROM people WHERE id = 1; SELECT @@ROWCOUNT", Pii)).Rows(1));
+        Assert.Equal("""[["***"]]""", (await SqlAsync("SELECT ssn AS a INTO fresh FROM people WHERE id = 1; SELECT ssn AS x FROM people WHERE id = 1; SELECT @@ROWCOUNT", BestEffort(Pii))).Rows(1));
         Assert.Contains("nope", (await SqlAsync("SELECT * FROM nope", Pii)).Error());
     }
 }
@@ -67,19 +67,19 @@ public abstract class PostgresMaskingTests(PostgresFixture server, ITestOutputHe
     {
         // The server names the view, not what is behind it.
         Assert.Equal("""[["***"]]""", (await SqlAsync("SELECT ssn AS x FROM people_view", Rule("pg.public.people.ssn"))).Rows());
-        Assert.Equal("""[["***"]]""", (await SqlAsync("CREATE TEMP TABLE copy AS SELECT ssn FROM people; SELECT ssn FROM copy", Rule("pg.public.people.ssn"))).Rows(1));
+        Assert.Equal("""[["***"]]""", (await SqlAsync("CREATE TEMP TABLE copy AS SELECT ssn FROM people; SELECT ssn FROM copy", BestEffort(Rule("pg.public.people.ssn")))).Rows(1));
         Assert.Equal("""[["***"]]""", (await SqlAsync("INSERT INTO people (id, ssn) VALUES (3, '1') RETURNING ssn AS x", Rule("pg.public.people.ssn"))).Rows());
     }
 
     [Fact]
     public async Task A_column_renamed_in_the_same_call_is_masked()
     {
-        var answer = await SqlAsync("SELECT notes AS x FROM people; ALTER TABLE people RENAME COLUMN notes TO passport_number; SELECT passport_number AS x FROM people", Pii);
+        var answer = await SqlAsync("SELECT notes AS x FROM people; ALTER TABLE people RENAME COLUMN notes TO passport_number; SELECT passport_number AS x FROM people", BestEffort(Pii));
         Assert.Equal(("""[["free"]]""", """[["***"]]"""), (answer.Rows(), answer.Rows(2)));
     }
 }
 
-/// <summary>FR-10 v1.0 on one table with a column of each PII category. All of it is made up.</summary>
+/// <summary>FR-10 on one table with a column of each PII category, all of it made up. What strict masking refuses is in StrictMaskingTests.</summary>
 public abstract class MaskingTests(ITestOutputHelper output) : IAsyncLifetime
 {
     protected static readonly Dictionary<string, string> Pii = new() { ["Enabled"] = "true", ["Presets__0"] = "pii" };
@@ -88,7 +88,7 @@ public abstract class MaskingTests(ITestOutputHelper output) : IAsyncLifetime
     protected abstract string Schema { get; }
     protected abstract string Id { get; }
 
-    /// <summary>A UNION has no origin, so there only the name in the result counts: a limit of v1.0.</summary>
+    /// <summary>A UNION has no origin, so there only the name in the result counts: a limit of best-effort masking.</summary>
     protected virtual string UnionRows => """[["123-45-6789"]]""";
 
     public abstract ValueTask InitializeAsync();
@@ -114,6 +114,8 @@ public abstract class MaskingTests(ITestOutputHelper output) : IAsyncLifetime
     {
         ["Enabled"] = "true", ["HashSalt"] = "salt", ["Rules__0__Match"] = match, ["Rules__0__Strategy"] = strategy,
     };
+
+    protected static Dictionary<string, string> BestEffort(Dictionary<string, string> masking) => new(masking) { ["Mode"] = "best-effort" };
 
     protected static string[] Setup(string text) =>
     [
@@ -148,8 +150,11 @@ public abstract class MaskingTests(ITestOutputHelper output) : IAsyncLifetime
     [InlineData("SELECT DISTINCT ssn AS ssn FROM people")]
     public async Task Renamed_columns_are_followed(string sql)
     {
-        var expected = sql.Contains("UNION") ? UnionRows : """[["***"]]""";
-        Assert.Equal(expected, (await SqlAsync(sql, Pii)).Rows());
+        const string masked = """[["***"]]""";
+        Assert.Equal(sql.Contains("UNION") ? UnionRows : masked, (await SqlAsync(sql, BestEffort(Pii))).Rows());
+        var strict = await SqlAsync(sql, Pii);
+        if (sql.Contains("DISTINCT")) Assert.Equal("MASKING_VIOLATION", strict.Code());
+        else Assert.Equal(masked, strict.Rows());
     }
 
     [Fact]
@@ -182,23 +187,29 @@ public abstract class MaskingTests(ITestOutputHelper output) : IAsyncLifetime
     }
 
     /// <summary>FR-10 AC: at most 10% more. Run by hand (it needs a quiet machine): --explicit only.</summary>
-    [Fact(Explicit = true)]
-    public async Task Latency()
+    [Theory(Explicit = true)]
+    [InlineData("SELECT * FROM wide")]
+    [InlineData("SELECT id, email FROM people")]
+    public async Task Latency(string sql)
     {
-        var configs = new Dictionary<bool, MeowQueryConfig> { [false] = Config(Off), [true] = Config(Pii) };
-        var times = new Dictionary<bool, List<double>> { [false] = [], [true] = [] };
-        for (var i = 0; i < 330; i++)
-            foreach (var on in i % 2 == 0 ? new[] { false, true } : [true, false])
-            {
-                var watch = Stopwatch.StartNew();
-                await CallAsync(ToolKind.ExecuteSql, new { sql = "SELECT * FROM wide" }, configs[on]);
-                if (i >= 30) times[on].Add(watch.Elapsed.TotalMilliseconds);
-            }
-        foreach (var (on, list) in times)
+        const int warmUp = 30, runs = 200;
+        var configs = new[] { ("off", Config(Off)), ("best-effort", Config(BestEffort(Pii))), ("strict", Config(Pii)) };
+        var times = configs.ToDictionary(c => c.Item1, _ => new List<double>());
+        var random = new Random(1);
+        for (var i = 0; i < warmUp + runs; i++)
         {
-            list.Sort();
-            output.WriteLine($"masking {on}: median {list[list.Count / 2]:0.00} ms, p95 {list[list.Count * 95 / 100]:0.00} ms");
+            random.Shuffle(configs);
+            foreach (var (name, config) in configs)
+            {
+                // Otherwise the times are mostly about whose turn it is when memory is collected.
+                GC.Collect();
+                var watch = Stopwatch.StartNew();
+                await CallAsync(ToolKind.ExecuteSql, new { sql }, config);
+                if (i >= warmUp) times[name].Add(watch.Elapsed.TotalMilliseconds);
+            }
         }
-        output.WriteLine($"median +{(times[true][150] / times[false][150] - 1) * 100:0.0}%");
+        foreach (var list in times.Values) list.Sort();
+        foreach (var (name, list) in times)
+            output.WriteLine($"{Id} {sql}, masking {name}: median {list[runs / 2]:0.00} ms ({(list[runs / 2] / times["off"][runs / 2] - 1) * 100:+0.0;-0.0}%), p95 {list[runs * 95 / 100]:0.00} ms");
     }
 }

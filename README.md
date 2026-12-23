@@ -1,10 +1,10 @@
 # MeowQuery
 
-A local MCP server (stdio) that lets a coding agent read a database's schema, run queries and see execution plans, with read-only guardrails, best-effort masking of personal data, and an audit log. C# / .NET 10, for SQL Server, PostgreSQL 13 or later, and SQLite.
+A local MCP server (stdio) that lets a coding agent read a database's schema, run queries and see execution plans, with read-only guardrails, masking of personal data, and an audit log. C# / .NET 10, for SQL Server, PostgreSQL 13 or later, and SQLite.
 
 `product.md` has the requirements, `plan.md` the progress.
 
-> **Do not point MeowQuery at a database that holds real personal data.** Masking can be bypassed in v1.0 (see [Masking](#masking)), and results go into the agent's context. When in doubt, assume that a database holds some.
+> **Results go into the agent's context.** Before you point MeowQuery at a database that holds real personal data, turn on strict [masking](#masking) with a rule for every such column, *and* use a login that can't read those columns. Masking is a guardrail, not access control. When in doubt, assume that a database holds some.
 
 ## Quick start
 
@@ -78,14 +78,15 @@ Each source gets three tools, or only those listed for it in `Tools`. With sever
   - **A plan of a write needs the right to make that write**, on both engines, even though nothing runs.
   - **`analyze: true`** runs the statement in a transaction that is always rolled back, and returns the actual plan (on SQLite the same plan, with the time and the number of rows). Only on a tool that is not read-only. Identity and sequence values are used up all the same, and what a trigger or function does outside the transaction stays.
 
-SQL is split into statements at each `;`. On SQL Server everything from a `DECLARE` on stays one statement, so that the variables live. On a read-only tool `@@ROWCOUNT` is always 1 after a `;`, because MeowQuery checks the transaction after each statement.
+SQL is split into statements at each `;`, and on SQL Server also at each `GO` line, which starts a new batch as in Microsoft's tools (`GO 5` is not supported). There everything from a `DECLARE` to the end of the batch stays one statement, so that the variables live. On a read-only tool `@@ROWCOUNT` is always 1 after a `;`, because MeowQuery checks the transaction after each statement.
 
 A failed call has `"success": false`, a message and one of these codes:
 
 | Code | Meaning |
 |---|---|
-| `VALIDATION_ERROR` | A wrong argument, or SQL that the tool doesn't take, such as a `GO` line |
+| `VALIDATION_ERROR` | A wrong argument, or SQL that the tool doesn't take, such as `GO 5` |
 | `READONLY_VIOLATION` | Not allowed on a read-only tool |
+| `MASKING_VIOLATION` | The SQL uses a masked column in a way that could show its values. The message says which way |
 | `TIMEOUT` | The call took longer than `QueryTimeout` |
 | `SOURCE_UNAVAILABLE` | Can't connect or log in. The next call tries again |
 | `EXECUTION_ERROR` | The database's own error |
@@ -118,6 +119,18 @@ A failed call has `"success": false`, a message and one of these codes:
   - **A wrong password counts towards the domain's lockout.** After a refused login MeowQuery doesn't try that source again for 5 minutes; a restart does.
   - `AD_PASSWORD` is the password of a person's account. Keep it in MeowHub's vault rather than in a client's config, which is plain text.
 
+### Entra ID (SQL Server, Azure SQL)
+
+| `Authentication` | Logs in as | `User` | `Password` |
+|---|---|---|---|
+| `entra-default` | whoever is signed in on this machine: `az login`, Visual Studio, environment variables, a managed identity | – | – |
+| `entra-managed-identity` | the machine's managed identity | the client id of a user-assigned one, or nothing | – |
+| `entra-service-principal` | an application | its client id | its secret |
+
+`sqlserver://myserver.database.windows.net/app?authentication=entra-default`, after `az login`. MeowQuery never opens a browser itself, since an agent that tries again would open one more. `Encrypt` must stay on.
+
+These modes are tested against a made-up server and token service, not yet against a real Azure database.
+
 ### Masking
 
 Off by default. This turns it on for the columns that the `pii` preset knows, and for those you name:
@@ -142,22 +155,36 @@ Off by default. This turns it on for the columns that the `pii` preset knows, an
 | `full` | `***` |
 | `partial` with `KeepFirst`, `KeepLast` | `******5678`, or `***` when nothing would be hidden |
 | `email` | `j***@acme.com` |
-| `hash` | `h:` and an HMAC-SHA256 with `HashSalt`: the same value always gives the same hash, so it can be joined and grouped |
+| `hash` | `h:` and an HMAC-SHA256 with `HashSalt`: the same value always gives the same hash, so rows can be matched by it |
 | `null` | `null` |
 | `redact-type` | `<masked:date>` |
 
 The preset goes by exact column names (`email`, `*_email`, `phone`, `*_phone`, `mobile`, `ssn`, `national_id`, `passport_number`, `tax_id`, `first_name`, `full_name`, `customer_name`, `date_of_birth`, `street_address`, `postal_code`, `ip_address`, `card_number` and a few more), ignoring `_`, `-`, spaces and case. It is short on purpose: `address` or `name` is not in it. Write rules for the rest. `search_objects` marks the masked columns at `full` detail.
 
-Masked columns are followed through aliases, joins, CTEs and subqueries. **Not masked in v1.0:**
+**`Mode`** is `strict` unless you set it to `best-effort`.
 
-- Expressions: `UPPER(email)`, `email + ''`, `CAST(…)`, `MAX(email)`, unless their name in the result matches. The same goes for `UNION`.
-- What a condition gives away: `WHERE email LIKE 'a%'`.
-- On PostgreSQL, a column that a view renames. Write a rule for the view.
-- On SQLite, the second and later parts of a `UNION`: the first `SELECT` decides.
-- On SQL Server, renamed columns in the second and later result sets of one statement (a procedure's, or everything after a `DECLARE`), or where the server can't describe the statement.
-- Text in the database's errors and messages.
+**Strict** reads each statement before anything runs, and refuses with `MASKING_VIOLATION` what could show a masked value, or what it can't follow. SQL that names nothing masked is left alone.
 
-For protection that holds, use the database's own: column permissions, views, SQL Server Dynamic Data Masking.
+| With a masked column | |
+|---|---|
+| Selected as it is, renamed or not, `SELECT *`, through joins, subqueries, CTEs, views, `UNION ALL` | runs, masked |
+| `COUNT(email)`, `email IS NULL`, `INSERT … VALUES` | runs |
+| `UPPER(email)`, `email + ''`, `CAST`, any function | refused |
+| `WHERE`, `JOIN … ON`, `ORDER BY`, `GROUP BY` | refused: the rows would tell the value |
+| `DISTINCT`, `UNION`, `EXCEPT`, `INTERSECT` | refused: they compare values |
+| Copies: `SELECT INTO`, `CREATE TABLE AS`, `INSERT … SELECT`, `SET notes = email` | refused |
+| Functions and procedures that touch it, or whose text can't be read | refused |
+
+When a database has masked columns, some things are refused there whatever the SQL is about, because they show data of any column: column statistics, the SQL of other sessions, SQL built at run time, and on SQL Server other databases and linked servers.
+
+- A view's columns are masked when what is behind them is. If MeowQuery can't read a view's definition, all its columns are masked. On SQL Server `GRANT VIEW DEFINITION TO <user>` helps. If the view is harmless, `Exclude` its columns.
+- The database's errors and messages lose the values they quote. A name can be lost with them.
+- `search_objects` doesn't mark a view's column that is masked only for what is behind it. `execute_sql` masks it all the same.
+- Each call takes 0.5 to 2.5 ms longer, to ask the database whether its tables have changed.
+
+**`best-effort`** only masks the columns of a result, and never refuses. Expressions, conditions, `UNION`, columns that a PostgreSQL view renames, copies and error messages can show the values. Use it with made-up data only.
+
+**What neither mode can do:** know that a column holds personal data when no rule names it (free text above all), or stop conclusions from columns that aren't masked. For protection that holds, use the database's own: column permissions, views, SQL Server Dynamic Data Masking.
 
 ### Audit log
 
@@ -180,7 +207,7 @@ A setting comes from a flag, or else from an environment variable `MEOWQUERY__Se
 | `ToolNameSuffix` | `auto` | `auto`: names end in the source's `Id` when there are several. `always`, `never` |
 | `Sources[]` | required | See below |
 | `Tools[]` | all three | `Name`, `Source`, `ReadOnly` (false), `MaxRows` |
-| `Masking` | off | `Enabled`, `Presets`, `Rules`, `Exclude`, `HashSalt` |
+| `Masking` | off | `Enabled`, `Mode` (`strict`; or `best-effort`), `Presets`, `Rules`, `Exclude`, `HashSalt` |
 | `Audit.Enabled` | true | |
 | `Audit.Directory` | app data | |
 | `Audit.RollingInterval` | `Day` | Or `None` |
@@ -191,7 +218,7 @@ A setting comes from a flag, or else from an environment variable `MEOWQUERY__Se
 A source has an `Id` (at most 24 lower-case letters and digits, with single `_` or `-` between them), and may have a `Description` for the agent, `MaxRows` and `MaxPoolSize` (10). It says where to connect in one of three ways:
 
 - **`Dsn`**: `sqlserver://user:${PASSWORD}@host:1433/database?encrypt=true&trustServerCertificate=true` or `postgres://user:${PASSWORD}@host:5432/database?sslmode=verify-full&sslrootcert=ca.pem&search_path=app`. A password written out must be percent-encoded, one from `${VAR}` not. For SQLite `sqlite:///C:/data/app.db`, or `sqlite:///./app.db` from the config file's folder.
-- **Fields**: `Type` (`sqlserver`, `postgres`, `sqlite`), `Host`, `Port`, `Database`, `User`, `Password`. For SQL Server also `Authentication` (`sql`, `integrated`, `ntlm`), `Domain`, `Encrypt`, `TrustServerCertificate`, `InstanceName`, `ApplicationIntent`. For PostgreSQL also `SslMode` (`disable`, `require`, `verify-ca`, `verify-full`), `SslRootCert`, `SearchPath`. SQLite has only `Path`.
+- **Fields**: `Type` (`sqlserver`, `postgres`, `sqlite`), `Host`, `Port`, `Database`, `User`, `Password`. For SQL Server also `Authentication` (`sql`, `integrated`, `ntlm`, `entra-default`, `entra-managed-identity`, `entra-service-principal`), `Domain`, `Encrypt`, `TrustServerCertificate`, `InstanceName`, `ApplicationIntent`. For PostgreSQL also `SslMode` (`disable`, `require`, `verify-ca`, `verify-full`), `SslRootCert`, `SearchPath`. SQLite has only `Path`.
 - **`ConnectionString`** with `Type`: the driver's own.
 
 `meowquery --help` lists the flags. `--dsn` with `--id` replaces the config file for one source; put a DSN that holds a password in `MEOWQUERY_DSN` instead, since other programs can see the arguments. The log goes to stderr and has no SQL or data in it.
@@ -204,7 +231,7 @@ A source has an `Id` (at most 24 lower-case letters and digits, with single `_` 
 | PostgreSQL | 13 or later | 13 and 17 |
 | SQLite | the version in the package, 3.x files | local files, WAL mode included |
 
-Not supported: PgBouncer in transaction mode, since a call's settings belong to its session, and encrypted SQLite files. Not tested: `integrated` on a Windows machine in a domain, client certificates, managed PostgreSQL.
+Not supported: PgBouncer in transaction mode, since a call's settings belong to its session, and encrypted SQLite files. Not tested: Azure SQL, `integrated` on a Windows machine in a domain, client certificates, managed PostgreSQL.
 
 ## Development
 

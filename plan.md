@@ -1,9 +1,9 @@
-# Plan: MeowQuery v1.0 (Personal)
+# Plan: MeowQuery v1.0 (Personal) and v1.1
 
 > Builds v1.0 of `product.md` (PRD v1.0.12): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). M4 built and used on a company server, version 1.0.1, also through MeowHub: **M4 done** (2026-12-23). **M5 done, v1.0.2 released** (2026-12-23). **v1.0.3 released** (2026-12-23), see the end of M5.
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). M4 built and used on a company server, version 1.0.1, also through MeowHub: **M4 done** (2026-12-23). **M5 done, v1.0.2 released** (2026-12-23). **v1.0.3 released** (2026-12-23), see the end of M5. **v1.1 built, not released yet** (2026-12-23), see the end of this file.
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -54,7 +54,7 @@
 
 ## Not in this plan
 
-- **v1.1 Governance** (§5.2): strict masking, DB classification, error redaction, custom tools (FR-3), `redact-literals`, `fail-closed`, `GO` splitting, Entra ID.
+- **Moved to later by D-27** (§5.4): DB classification (FR-10.6), custom tools (FR-3), the audit extensions `redact-literals` and `fail-closed` (FR-11.4). The rest of v1.1 is built, see the end of this file.
 - **Later, on demand** (§5.1, §5.4): team pilot, NuGet publishing, binaries, SBOM, MCP registry, Cursor and VS Code checks, Windows CI, `health_check`, SSH tunnel, hot reload, OpenTelemetry, Docker image, NTLM off Windows, HTTP.
 - **MeowHub's side** of the findings (its backlog).
 
@@ -323,11 +323,37 @@ The SQLite messages above, the license texts of the libraries in the package, an
 - [x] **SQLite and LocalDB through MeowHub itself**, by the owner, with the released 1.0.3 (2026-12-23): Claude Code listed the tables and counted the orders on both, and the numbers were right. The audit file has the calls, from client `MeowHub` for `claude-code`, the LocalDB ones as `integrated:`. `explain_sql` was not used on this path. The configs are in `%USERPROFILE%\.meowquery\sqlite` and `localdb`.
 - [x] **Release** (2026-12-23): tag `v1.0.3` on `398d296`, CI green, GitHub release with the tool package.
 
+## v1.1: strict masking, `GO`, Entra ID
+
+The owner's choice of what v1.1 is (PRD v1.1.1, D-27). Custom tools, database classification and the audit extensions are for later. Built 2026-12-23, version 1.1.0, **not released yet**.
+
+- [x] **Strict masking** (FR-10.5), the new default. `SqlReader` reads a statement from the tokens of the existing lexer, `MaskedDatabase` knows what is masked in this database (views, computed columns, synonyms, partitions, functions), `StrictMasking` ties both to a call.
+  - **No parser (A-7), decided on paper and not measured:** ScriptDom knows only T-SQL, so two of three engines would need a reader of our own anyway. What the reader doesn't know is refused, and only where masked data is named, so gaps cost a refusal and not a leak.
+  - **Corpus:** 131 refused cases on PostgreSQL, 114 on SQLite, 120 on SQL Server, and 46 to 50 per engine that must run. Every line first runs on the engine without masking. Plus SQL put together at random, and very deep SQL.
+  - **Leaks found by the tests while building, all closed:** `EXEC sp_rename` took a mask away; SQLite's full-text tables have a hidden column with all the text; SQLite takes a select's alias in `ON`; a `SELECT` inside brackets that were skipped (`TABLESAMPLE ((SELECT …))`); text after a statement that had ended.
+  - **Latency** (200 runs in a random order, memory collected before each; medians, off → best-effort → strict): 1,000 rows × 20 columns: SQLite 6.94 → 7.60 → 7.97 ms, PostgreSQL 17 5.56 → 5.86 → 6.63 ms, SQL Server 7.16 → 8.73 → 11.03 ms. One row: 0.58 → 0.65 → 1.14, 1.60 → 1.62 → 2.53, 1.10 → 2.12 → 4.41 ms. So a fixed time per call, and **over the 10%** of the FR-10 AC: **accepted by the owner (D-28).** The test measured in a fixed order before, where the garbage collections kept hitting the same mode; M3.1's numbers came from that.
+  - **Latency measured again** before that decision (2026-12-23, AMD Ryzen 9 PRO 8945HS, idle; the same test 3 times, one engine at a time). Strict against off, medians, lowest to highest of the 3 rounds; the third round was slower nearly everywhere:
+
+    | Engine | 1,000 rows × 20 columns: off | best-effort | strict | One row: off | strict |
+    |---|---|---|---|---|---|
+    | SQLite | 5.43–6.15 ms | +5 to 8% | +13 to 15% | 0.34–0.38 ms | 0.71–0.81 ms |
+    | PostgreSQL 13 | 4.87–5.88 ms | +1 to 3% | +16 to 20% | 1.36–1.53 ms | 2.09–2.39 ms |
+    | PostgreSQL 17 | 4.71–5.58 ms | +5 to 7% | +18 to 23% | 1.40–1.65 ms | 2.16–2.54 ms |
+    | SQL Server 2022 | 6.50–8.75 ms | +18 to 21% | +48 to 56% | 0.76–1.24 ms | 3.39–4.41 ms |
+
+- [x] **`GO`** (FR-2.3): a batch ends at a line with only `GO`. `GO n` and `GO;` are refused before anything runs.
+- [x] **Entra ID** (FR-1.8): `entra-default`, `entra-managed-identity`, `entra-service-principal`, through `Microsoft.Data.SqlClient.Extensions.Azure` 1.0.0. Not 7.0.2 or later of the driver with it, which bring a native login broker.
+  - Tested with a made-up token service and a made-up server that notes the token (`FakeEntraServer`).
+- **Tests** on Windows: Core 1,628, integration 343 (4 more only by hand), protocol 42. No package with a known vulnerability, all licenses allowed.
+- **Package:** 22.5 → 23.5 MB. **Start-up**, 11 runs each, installed tools: 1.0.3 median 320 ms, now 325 ms.
+- **Not tested:** a real Entra tenant or Azure SQL, `entra-service-principal` beyond its connection string, SQL Server older than 2022 with strict masking, and strict masking through MeowHub.
+- **To know when updating:** a config with masking on becomes strict. `"Mode": "best-effort"` brings the old behaviour back.
+
 ## Requirement map
 
 | PRD | Slice |
 |---|---|
-| FR-1 Connections | M1.1 (config, DSN), M1.3 (SQL Server `sql`), M1.4 (PostgreSQL), M4 (`integrated`, `ntlm`), M5 (SQLite) |
+| FR-1 Connections | M1.1 (config, DSN), M1.3 (SQL Server `sql`), M1.4 (PostgreSQL), M4 (`integrated`, `ntlm`), M5 (SQLite), v1.1 (Entra ID) |
 | FR-2 Built-in tools | M1.1 (registry, naming, stable definitions), M1.3–M1.4 (`execute_sql`, `search_objects`), M2 (`explain_sql`) |
 | FR-4 Guardrails | M1.2 (layer 1, caps), M1.3–M1.4 (layer 2, row limit, timeouts per engine) |
 | FR-5 Configuration | M1.1 |
@@ -335,7 +361,7 @@ The SQLite messages above, the license texts of the libraries in the package, an
 | FR-7 CLI | M1.1 (`--validate` grows per connector) |
 | FR-8 Demo | M5 |
 | FR-9 Responses, errors, logging | M1.1 (envelope, logging), M1.2 (codes, formatter) |
-| FR-10 Masking (v1.0) | M3.1 |
+| FR-10 Masking | M3.1 (best-effort), v1.1 (strict) |
 | FR-11 Audit (v1.0) | M3.2 (the graceful-stop flush is wired in M1.1) |
 | FR-12 MeowHub | M1.1 (MH-2, MH-4, MH-5, MH-9, MH-10, MH-12), M1.2 (MH-7, MH-8, MH-11), M1.5 (host test, first use), M3.3 (MH-1, MH-1a, MH-3, MH-6 docs; exit check) |
 | §8 Non-functional | M1.1 (startup, token gate, CI), M1.2 (streaming), M3.1–M3.2 (benchmarks), M3.3 (packaging) |

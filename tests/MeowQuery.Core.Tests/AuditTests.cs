@@ -124,18 +124,19 @@ public sealed class AuditTests(ITestOutputHelper output) : IDisposable
         logger.Startup([Source]);
         logger.ToolCall(Call("a\nb\ud800\u2028", tool: Tool()));
         logger.ToolCall(Call(code: ErrorCodes.ReadOnlyViolation, tool: Tool(readOnly: true)));
+        logger.ToolCall(Call(code: ErrorCodes.MaskingViolation, tool: Tool()));
         logger.ToolCall(Call(code: ErrorCodes.Execution, tool: Tool()));
         logger.ToolCall(Call(sql: null, code: ErrorCodes.Validation));
         logger.ConfigError(["Sources:0:Id: is required"]);
         logger.Shutdown();
         var events = await EventsAsync(logger);
-        Assert.Equal(["startup", "tool_call", "tool_call", "tool_call", "tool_call", "config_error", "shutdown"], events.Select(e => e.GetProperty("eventType").GetString()));
+        Assert.Equal(["startup", "tool_call", "tool_call", "tool_call", "tool_call", "tool_call", "config_error", "shutdown"], events.Select(e => e.GetProperty("eventType").GetString()));
         Assert.Equal("""[{"id":"dev_sql","engine":"sqlserver","authentication":"sql","dbPrincipal":"sql:app_reader"}]""", events[0].GetProperty("sources").GetRawText());
-        Assert.Equal(["success", "blocked:READONLY_VIOLATION", "error:EXECUTION_ERROR", "error:VALIDATION_ERROR"], events[1..5].Select(e => e.GetProperty("outcome").GetString()));
-        Assert.All(events[1..5], e => Assert.Equal(JsonValueKind.Null, e.GetProperty("sqlText").ValueKind));
+        Assert.Equal(["success", "blocked:READONLY_VIOLATION", "blocked:MASKING_VIOLATION", "error:EXECUTION_ERROR", "error:VALIDATION_ERROR"], events[1..6].Select(e => e.GetProperty("outcome").GetString()));
+        Assert.All(events[1..6], e => Assert.Equal(JsonValueKind.Null, e.GetProperty("sqlText").ValueKind));
         Assert.StartsWith("sha256:", events[1].GetProperty("statementHash").GetString());
-        Assert.Equal(JsonValueKind.Null, events[4].GetProperty("source").ValueKind);
-        Assert.Equal(7, events.Select(e => e.GetProperty("eventId").GetString()).Distinct().Count());
+        Assert.Equal(JsonValueKind.Null, events[5].GetProperty("source").ValueKind);
+        Assert.Equal(8, events.Select(e => e.GetProperty("eventId").GetString()).Distinct().Count());
         Assert.Empty(_warnings);
     }
 
@@ -143,6 +144,7 @@ public sealed class AuditTests(ITestOutputHelper output) : IDisposable
     [InlineData("Server=h;User ID=bob;Password=S3cret-Value", "sql:bob")]
     [InlineData("Server=h;uid=bob;pwd=S3cret-Value", "sql:bob")]
     [InlineData("Server=h;Integrated Security=true", "integrated:")]
+    [InlineData("Server=h;Authentication=Active Directory Service Principal;User ID=app-id;Password=S3cret-Value", "entra")]
     public async Task The_account_of_a_connection_string_is_named(string text, string principal)
     {
         var logger = Logger();

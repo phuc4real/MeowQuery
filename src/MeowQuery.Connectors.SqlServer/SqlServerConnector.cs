@@ -16,6 +16,7 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
     private const int CommandTimeoutError = -2;
     private readonly string _connectionString = ConnectionString(source, defaults);
     private readonly DomainLogin? _domainLogin = source.Authentication == SqlServerAuth.Ntlm ? new DomainLogin(source) : null;
+    private readonly SqlServerMasking _masked = new();
     private volatile bool _versionChecked;
 
     /// <summary>Whether the driver takes the source's settings, a raw ConnectionString above all. Doesn't connect.</summary>
@@ -41,7 +42,7 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         var formatter = new ResultFormatter(source.Id, request.MaxRows, request.MaxResponseChars, request.Masking);
-        connection.InfoMessage += (_, e) => formatter.AddMessage(e.Message);
+        connection.InfoMessage += (_, e) => formatter.AddMessage(request.Strict?.Redact(e.Message) ?? e.Message);
         // One time limit for the whole call.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(defaults.QueryTimeout));
@@ -53,6 +54,7 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
         var keep = false;
         try
         {
+            if (request.Strict is { } strict && await _masked.ReadAsync(connection, null, strict, deadline.Token).ConfigureAwait(false) is { } database) strict.Use(database);
             if (request.ReadOnly) await RunReadOnlyAsync().ConfigureAwait(false);
             else await RunAsync().ConfigureAwait(false);
             keep = clean;
@@ -71,6 +73,10 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
                 ? new ToolException(ErrorCodes.Execution, $"{Describe(e)}{Position()}{KeptWork()}", e)
                 : new ToolException(ErrorCodes.SourceUnavailable, $"The connection to source '{source.Id}' was lost: {Describe(e)}{KeptWork()}", e);
         }
+        catch (ToolException e) when (e.Code == ErrorCodes.MaskingViolation && done > 0 && !request.ReadOnly)
+        {
+            throw new ToolException(e.Code, e.Message.Replace(" Nothing was executed.", "", StringComparison.Ordinal) + Position() + KeptWork());
+        }
         catch (ToolException e) when (e.Code == ErrorCodes.Execution)
         {
             keep = false;
@@ -83,13 +89,21 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
 
         async Task RunAsync()
         {
+            var changed = false;
             foreach (var statement in request.Statements)
             {
+                // A new view, say. Asking changes @@ROWCOUNT, as below, so it waits when the statement reads that and no table.
+                if (changed && request.Strict is { } strict && !(ReadsRowCount(statement) && !statement.Tokens.Any(t => t.Is("FROM"))))
+                {
+                    if (await _masked.ReadAsync(connection, null, strict, deadline.Token).ConfigureAwait(false) is { } database) strict.Renew(database);
+                    changed = false;
+                }
+                changed |= !reads[done];
                 // Stopping a statement that writes would undo its work. With XACT_ABORT on, stopping a SELECT would undo the
                 // open transaction, and the statements after it would run outside any.
                 // Asking changes @@ROWCOUNT, so a statement that may read it isn't asked about, and is read to its end.
                 var mayStop = reads[done] && (clean || (!ReadsRowCount(statement) && !await InTransactionAsync().ConfigureAwait(false)));
-                await RunStatementAsync(connection, null, statement, formatter, mayStop, request.Masking is not null, deadline.Token).ConfigureAwait(false);
+                await RunStatementAsync(connection, null, statement, formatter, mayStop, request, deadline.Token).ConfigureAwait(false);
                 done++;
             }
             if (clean) return;
@@ -117,7 +131,7 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
                     SqlException? error = null;
                     try
                     {
-                        await RunStatementAsync(connection, transaction, statement, formatter, mayStop: true, request.Masking is not null, deadline.Token).ConfigureAwait(false);
+                        await RunStatementAsync(connection, transaction, statement, formatter, mayStop: true, request, deadline.Token).ConfigureAwait(false);
                     }
                     catch (SqlException e) when (e.Class < 20 && !Interrupted(e, deadline.Token))
                     {
@@ -176,6 +190,11 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
         SqlTransaction? transaction = null;
         try
         {
+            if (request.Strict is { } strict)
+            {
+                if (await _masked.ReadAsync(connection, null, strict, deadline.Token).ConfigureAwait(false) is { } database) strict.Use(database);
+                strict.Check(request.Statement);
+            }
             // As in read-only execute_sql: an error must not end the transaction by itself.
             await using (var setup = new SqlCommand("SET XACT_ABORT OFF", connection)) await setup.ExecuteNonQueryAsync(deadline.Token).ConfigureAwait(false);
             transaction = (SqlTransaction)await connection.BeginTransactionAsync(deadline.Token).ConfigureAwait(false);
@@ -247,9 +266,10 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
         _ => "",
     };
 
-    private static async Task RunStatementAsync(SqlConnection connection, SqlTransaction? transaction, SqlStatement statement, ResultFormatter formatter, bool mayStop, bool masking, CancellationToken ct)
+    private static async Task RunStatementAsync(SqlConnection connection, SqlTransaction? transaction, SqlStatement statement, ResultFormatter formatter, bool mayStop, ExecuteRequest request, CancellationToken ct)
     {
-        var described = masking ? await OriginsAsync(connection, transaction, statement, ct).ConfigureAwait(false) : null;
+        var strict = request.Strict?.Check(statement);
+        var described = request.Masking is not null ? await OriginsAsync(connection, transaction, statement, ct).ConfigureAwait(false) : null;
         await using var command = new SqlCommand(Batch(statement), connection, transaction) { CommandTimeout = 0 };
         var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         var stopped = false;
@@ -264,7 +284,7 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
                     ? described.Select(d => d.Origins).ToList()
                     : null;
                 hasRows = true;
-                if (!await formatter.AddRowsAsync(statement.Text, reader, ct, SqlServerCells.For(reader), origins).ConfigureAwait(false)) continue;
+                if (!await formatter.AddRowsAsync(statement.Text, reader, ct, SqlServerCells.For(reader), origins, strict).ConfigureAwait(false)) continue;
                 // Rows are left. NextResultAsync reads past them.
                 if (!mayStop) continue;
                 stopped = true;
@@ -373,7 +393,7 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
             ct.ThrowIfCancellationRequested();
             // InvalidOperationException: every connection of the pool is in use.
             if (e is SqlException or InvalidOperationException)
-                throw new ToolException(ErrorCodes.SourceUnavailable, $"Cannot connect to source '{source.Id}' ({source}): {(e is SqlException s ? Describe(s) : e.Message)}{(DomainLogin.IsRefused(e) && _domainLogin is not null ? " Check Domain, User and Password." : "")}", e);
+                throw new ToolException(ErrorCodes.SourceUnavailable, $"Cannot connect to source '{source.Id}' ({source}): {(e is SqlException s ? Describe(s) : e.Message)}{LoginHint(e)}", e);
             throw;
         }
     }
@@ -391,6 +411,11 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
 
     private static bool Interrupted(Exception e, CancellationToken deadline) => deadline.IsCancellationRequested || e is SqlException { Number: CommandTimeoutError };
 
+    private string LoginHint(Exception e) =>
+        _domainLogin is not null && DomainLogin.IsRefused(e) ? " Check Domain, User and Password."
+        : source.Authentication == SqlServerAuth.EntraDefault && e.Message.Contains("Active Directory", StringComparison.Ordinal) ? " To sign in on this computer, run: az login"
+        : "";
+
     private static string Describe(SqlException e)
     {
         var first = e.Errors.Count > 0 ? e.Errors[0] : null;
@@ -405,12 +430,26 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
             // A port says all that an instance name would be looked up for.
             builder.DataSource = source.Port is { } port ? $"{source.Host},{port}" : source.InstanceName is { } instance ? $@"{source.Host}\{instance}" : source.Host;
             if (source.Database is not null) builder.InitialCatalog = source.Database;
-            if (source.Authentication == SqlServerAuth.Sql)
+            switch (source.Authentication)
             {
-                builder.UserID = source.User;
-                builder.Password = source.Password;
+                case SqlServerAuth.Integrated or SqlServerAuth.Ntlm:
+                    builder.IntegratedSecurity = true;
+                    break;
+                case SqlServerAuth.EntraDefault:
+                    builder.Authentication = SqlAuthenticationMethod.ActiveDirectoryDefault;
+                    break;
+                case SqlServerAuth.EntraServicePrincipal:
+                    builder.Authentication = SqlAuthenticationMethod.ActiveDirectoryServicePrincipal;
+                    break;
+                case SqlServerAuth.EntraManagedIdentity:
+                    builder.Authentication = SqlAuthenticationMethod.ActiveDirectoryManagedIdentity;
+                    break;
             }
-            else builder.IntegratedSecurity = true;
+            if (!builder.IntegratedSecurity)
+            {
+                if (source.User is not null) builder.UserID = source.User;
+                if (source.Password is not null) builder.Password = source.Password;
+            }
             if (source.Authentication == SqlServerAuth.Ntlm)
             {
                 // SqlClient keeps a pool for each connection string and Windows user, and DomainLogin's tokens all count as the

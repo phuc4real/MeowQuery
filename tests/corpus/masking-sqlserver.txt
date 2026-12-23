@@ -1,0 +1,178 @@
+# Strict masking (FR-10.5). `-` must be refused with MASKING_VIOLATION, `*` must run without showing a masked value, `+` must run.
+# The README next to this file has the escapes. The tables are in tests/MeowQuery.Integration.Tests/StrictMaskingTests.cs.
+# Expressions
+- SELECT UPPER(email) FROM people
+- SELECT LOWER(p.email) AS x FROM people p
+- SELECT SUBSTRING(email, 1, 3) FROM people
+- SELECT REPLACE(ssn, '-', '') FROM people
+- SELECT CAST(ssn AS varchar(20)) FROM people
+- SELECT COALESCE(email, 'none') FROM people
+- SELECT NULLIF(email, 'x') FROM people
+- SELECT CASE WHEN id = 1 THEN email END FROM people
+- SELECT CASE WHEN email LIKE 'j%' THEN 1 ELSE 0 END FROM people
+- SELECT MAX(email) FROM people
+- SELECT MIN(p.ssn) AS id FROM people p
+- SELECT (email) FROM people
+- SELECT id, (SELECT email FROM people q WHERE q.id = p.id) FROM people p
+- SELECT id, (SELECT MAX(ssn) FROM people) AS top_one FROM stock
+- SELECT ROW_NUMBER() OVER (ORDER BY email) FROM people
+- SELECT id, COUNT(*) OVER (PARTITION BY ssn) FROM people
+- SELECT COUNT(DISTINCT email) FROM people
+- SELECT LEAD(email) OVER (ORDER BY id) FROM people
+- SELECT UPPER(notes) FROM people
+# Conditions
+- SELECT id FROM people WHERE email = 'john.doe@acme.test'
+- SELECT id FROM people WHERE email LIKE 'j%'
+- SELECT COUNT(*) FROM people WHERE ssn > '1'
+- SELECT id FROM people WHERE id = 1 AND notes = 'free'
+- SELECT id FROM people WHERE 'free' IN (notes, 'x')
+- SELECT id FROM people WHERE 'free' IN (SELECT notes FROM people)
+- SELECT s.id FROM stock s WHERE EXISTS (SELECT 1 FROM people p WHERE p.email LIKE 'j%' AND p.id = s.id)
+- SELECT p.id FROM people p JOIN stock s ON s.label = p.email
+- SELECT p.id FROM people p JOIN stock s ON s.id = p.id AND p.ssn LIKE '1%'
+- SELECT a.id FROM people a, people b WHERE a.email = b.email
+- SELECT id FROM people ORDER BY email
+- SELECT id, email FROM people ORDER BY 2
+- SELECT id, email AS x FROM people ORDER BY x DESC
+- SELECT id AS email FROM people p ORDER BY p.email
+- SELECT COUNT(*) FROM people GROUP BY ssn
+- SELECT email, COUNT(*) FROM people GROUP BY email
+- SELECT COUNT(*) FROM people GROUP BY id HAVING MAX(email) LIKE 'j%'
+- SELECT DISTINCT email FROM people
+# Under another name
+- SELECT UPPER(x) FROM (SELECT email AS x FROM people) q
+- SELECT q.y FROM (SELECT x AS y FROM (SELECT ssn AS x FROM people) a) q WHERE y LIKE '1%'
+- WITH q AS (SELECT email AS x FROM people) SELECT UPPER(x) FROM q
+- WITH q (a, b) AS (SELECT id, ssn FROM people) SELECT a FROM q WHERE b = '123-45-6789'
+- WITH q AS (SELECT * FROM people), r AS (SELECT notes AS n FROM q) SELECT UPPER(n) FROM r
+- SELECT UPPER(x) FROM (SELECT label AS x FROM stock UNION ALL SELECT email FROM people) q
+- SELECT label FROM stock UNION SELECT email FROM people
+- SELECT 'free' EXCEPT SELECT notes FROM people
+- SELECT notes FROM people INTERSECT SELECT 'free'
+- SELECT UPPER(hidden) FROM people_view
+- SELECT id FROM people_view WHERE hidden LIKE '1%'
+- SELECT id FROM v_upper WHERE mail LIKE 'J%'
+- SELECT LOWER(mail) FROM v_nested
+- SELECT UPPER("email") FROM "people"
+- SELECT /* x */ UPPER ( /* y */ email ) FROM people -- z
+- SELECT uPpEr(EMAIL) FROM PEOPLE
+- SELECT LOWER(norm) FROM contacts
+- SELECT COUNT(*) FROM contacts WHERE norm LIKE 'J%'
+- SELECT id FROM people p WHERE (SELECT COUNT(*) FROM stock s WHERE s.label = p.email) = 0
+- SELECT id FROM stock WHERE id = (SELECT COUNT(*) FROM people WHERE email LIKE 'j%')
+- SELECT UPPER(stock.notes) FROM people stock
+- SELECT (SELECT MAX(notes) FROM (SELECT id FROM stock) z) FROM people
+- SELECT p.id FROM people p WHERE EXISTS (SELECT p.email INTERSECT SELECT 'john.doe@acme.test')
+- SELECT * FROM people ORDER BY 2
+- SELECT q.id FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY ssn) AS n FROM people) q WHERE q.n = 1
+- INSERT INTO stock (id, label) VALUES (1, (SELECT email FROM people))
+- CREATE INDEX ix_part ON people (id) WHERE email = 'x'
+- ALTER TABLE people ADD CONSTRAINT ck CHECK (email LIKE 'j%')
+# Shown, but masked
+* SELECT * FROM people
+* SELECT p.* FROM people p
+* SELECT email AS x, ssn AS y, notes AS z FROM people
+* SELECT id AS email, email AS id FROM people
+* SELECT q.* FROM (SELECT * FROM people) q
+* WITH q AS (SELECT ssn AS a FROM people) SELECT a AS b FROM q
+* WITH q (a, b) AS (SELECT id, email FROM people) SELECT b, a FROM q
+* SELECT label AS x FROM stock UNION ALL SELECT email FROM people
+* SELECT phone AS x FROM people UNION ALL SELECT ssn FROM people
+* SELECT hidden FROM people_view
+* SELECT mail FROM v_upper
+* SELECT * FROM v_nested
+* SELECT * FROM v_star
+* SELECT norm FROM contacts
+* SELECT s.label, p.email FROM stock s JOIN people p ON p.id = s.id ORDER BY s.label
+* SELECT email FROM people WHERE id = 1 AND email IS NOT NULL
+# Fine
++ SELECT id, total FROM people WHERE id = 1 ORDER BY total
++ SELECT COUNT(*) FROM people
++ SELECT COUNT(email), COUNT(p.ssn) AS n FROM people p
++ SELECT COUNT(*) FROM people WHERE email IS NULL OR (ssn IS NOT NULL AND total > 5)
++ SELECT CASE WHEN email IS NULL THEN 'no' ELSE 'yes' END AS has_email FROM people
++ SELECT notes, UPPER(label) FROM stock WHERE notes LIKE 'b%'
++ SELECT UPPER(s.notes) FROM stock s JOIN people p ON p.id = s.id
++ SELECT s.id FROM stock s WHERE EXISTS (SELECT * FROM people p WHERE p.id = s.id)
++ SELECT id, n FROM v_count
++ SELECT id, UPPER(label) FROM v_clean WHERE label LIKE 'l%' ORDER BY 2
++ SELECT id FROM people_view WHERE id > 0
++ WITH q AS (SELECT id, total FROM people) SELECT SUM(total) FROM q GROUP BY id HAVING SUM(total) > 1
++ SELECT id FROM v_upper WHERE id = 1
+# SQL Server
+- SELECT email + '' FROM people
+- SELECT CONVERT(varbinary(100), email) FROM people
+- SELECT x = UPPER(email) FROM people
+- SELECT LEFT(email, 1), LEN(ssn), HASHBYTES('SHA2_256', ssn) FROM people
+- SELECT STRING_AGG(email, ',') FROM people
+- SELECT STRING_AGG(label, ',') WITHIN GROUP (ORDER BY p.email) FROM people p JOIN stock s ON s.id = p.id
+- SELECT CHECKSUM(*) FROM people
+- SELECT id, email FROM people FOR JSON PATH
+- SELECT email FROM people FOR XML RAW
+- SELECT * FROM people FOR JSON AUTO
+- SELECT s.id, (SELECT p.email FROM people p FOR JSON PATH) FROM stock s
+- SELECT j.value FROM people p CROSS APPLY STRING_SPLIT(p.email, '@') j
+- SELECT v.x FROM people p CROSS APPLY (VALUES (p.email)) v (x)
+- SELECT q.y FROM people p CROSS APPLY (SELECT UPPER(p.email) AS y) q
+- SELECT [email] + N'' FROM [dbo].[people]
+- SELECT UPPER(dbo.people.email) FROM dbo.people
+- SELECT UPPER(\uFF45\uFF4D\uFF41\uFF49\uFF4C) FROM people
+- SELECT u.v FROM (SELECT email, ssn FROM people) p UNPIVOT (v FOR k IN (email, ssn)) u
+- SELECT 1 AS one SELECT UPPER(email) FROM people
+- DECLARE @x nvarchar(100); SELECT @x = email FROM people; SELECT @x
+- DECLARE @x nvarchar(100) = (SELECT TOP 1 email FROM people); SELECT @x
+- DECLARE @t TABLE (x nvarchar(100)); INSERT @t SELECT email FROM people; SELECT x FROM @t
+- SELECT email AS x INTO #copy FROM people; SELECT UPPER(x) FROM #copy
+- EXEC('SELECT UPPER(ema' + 'il) FROM people')
+- DECLARE @s nvarchar(100) = N'SELECT UPPER(ema' + N'il) FROM people'; EXEC (@s)
+- EXEC sp_executesql N'SELECT UPPER(email) FROM people'
+- SELECT dbo.get_mail(1)
+- SELECT dbo.get_mail_too(1)
+- SELECT x FROM dbo.mails(1)
+- EXEC get_people
+- EXEC dynamic_people
+- UPDATE stock SET label = (SELECT TOP 1 email FROM people)
+- UPDATE s SET label = p.email FROM stock s JOIN people p ON p.id = s.id
+- UPDATE people SET total = 0 WHERE email LIKE 'j%'
+- DELETE FROM people WHERE ssn = '1'
+- INSERT stock (id, label) SELECT id, email FROM people
+- UPDATE people SET total = 1 OUTPUT UPPER(inserted.email)
+- MERGE stock t USING people p ON p.id = t.id WHEN MATCHED THEN UPDATE SET label = p.email;
+- SELECT UPPER(email) FROM folk
+- SELECT TOP 1 id FROM people WITH (NOLOCK) ORDER BY email
+- SELECT range_high_key FROM sys.dm_db_stats_histogram(OBJECT_ID('people'), 2)
+- SELECT COUNT(*) FROM people WHERE PATINDEX('j%', email) > 0
+- CREATE VIEW v_new AS SELECT UPPER(email) AS e FROM people\nGO\nSELECT LOWER(e) FROM v_new
+- EXEC sp_rename 'people.email', 'x', 'COLUMN'
+- SELECT COUNT(*) FROM master.dbo.spt_values
+- SELECT UPPER([email ]) FROM people
+- SELECT TOP (SELECT LEN(email) FROM people) id FROM stock
+- SELECT id FROM stock ORDER BY id OFFSET (SELECT LEN(email) FROM people) ROWS
+- SELECT TRY_CAST(notes AS int) FROM people
+- UPDATE people SET total = 2 OUTPUT deleted.email INTO stock (label)
+- DECLARE @v nvarchar(100); UPDATE people SET @v = email; SELECT @v
+- DECLARE c CURSOR FOR SELECT UPPER(email) FROM people; OPEN c; FETCH NEXT FROM c; CLOSE c; DEALLOCATE c
+- IF EXISTS (SELECT 1 FROM people WHERE email LIKE 'j%') SELECT 1 ELSE SELECT 0
+- SELECT id FROM people WHERE notes = 'free' OPTION (RECOMPILE)
+- ALTER TABLE people ADD up AS (UPPER(email))
+* SELECT 'x' = email FROM people
+* DECLARE @t TABLE (id int); INSERT @t SELECT id FROM people; SELECT p.ssn FROM people p JOIN @t t ON t.id = p.id
+* SELECT e = email FROM people
+* SELECT TOP (1) WITH TIES email FROM people ORDER BY id
+* SELECT email FROM people WITH (NOLOCK) WHERE id = 1
+* SELECT ssn FROM folk
+* SELECT q.e FROM stock s OUTER APPLY (SELECT TOP 1 email AS e FROM people p WHERE p.id = s.id) q
+* DECLARE @id int = 1; SELECT id FROM stock; SELECT ssn AS a, id FROM people WHERE id = @id
+* UPDATE people SET total = 1 OUTPUT inserted.ssn AS a, deleted.total
+* INSERT people (id, ssn) OUTPUT inserted.ssn AS a VALUES (3, '123-45-6789')
+* SELECT email AS e FROM people\nGO\nSELECT ssn AS e FROM people
+* CREATE VIEW v_newer AS SELECT UPPER(email) AS e FROM people\nGO\nSELECT e FROM v_newer
++ SELECT dbo.plus_one(id) FROM people
++ EXEC clean_people
++ UPDATE people SET email = 'a@b.test', ssn = NULL WHERE id = 1
++ DECLARE @id int = 1; SELECT id, total FROM people WHERE id = @id
++ SELECT id, total FROM people ORDER BY id OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY
++ SELECT id, total FROM people FOR JSON PATH
++ SELECT name FROM master.sys.databases
++ CREATE INDEX ix_mail ON people (email)
++ ALTER TABLE people ADD extra int

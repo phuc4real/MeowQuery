@@ -71,7 +71,7 @@ internal static class ReadOnlyCheck
     }
 
     /// <summary>[EXEC] sp_help 'x', @name = y: a name of the list, then only plain arguments.</summary>
-    private static bool IsAllowedProcedure(IReadOnlyList<SqlToken> tokens, int at)
+    public static bool IsAllowedProcedure(IReadOnlyList<SqlToken> tokens, int at)
     {
         if (at + 2 < tokens.Count && NameOf(tokens[at]) == "SYS" && tokens[at + 1].IsSymbol('.')) at += 2;
         if (at >= tokens.Count || NameOf(tokens[at]) is not { } name || !TSqlProcedures.Contains(name)) return false;
