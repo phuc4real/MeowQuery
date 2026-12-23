@@ -67,11 +67,21 @@ public sealed class SqlServerConnectionTests(SqlServerFixture server)
         Assert.Equal("[[1]]", (await db.SqlAsync("SELECT 1")).Rows());
     }
 
+    /// <summary>Below the range that Windows, Linux and Docker give ports from: otherwise another container may take the port
+    /// while the test has its own stopped.</summary>
     internal static int FreePort()
     {
-        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-        listener.Start();
-        return ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        while (true)
+        {
+            var port = Random.Shared.Next(20_000, 30_000);
+            using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port);
+            try
+            {
+                listener.Start();
+                return port;
+            }
+            catch (System.Net.Sockets.SocketException) { }
+        }
     }
 
     /// <summary>The built program over stdio, as a host runs it.</summary>
