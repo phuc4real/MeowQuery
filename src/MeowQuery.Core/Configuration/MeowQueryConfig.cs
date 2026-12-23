@@ -46,7 +46,7 @@ public sealed class SourceConfig
     public string? Description { get; init; }
     public required DbEngine Engine { get; init; }
 
-    /// <summary>A raw ADO.NET connection string. When set, the fields below are not.</summary>
+    /// <summary>A raw ADO.NET connection string. When set, the fields below are not, except <see cref="FilePath"/>.</summary>
     public string? ConnectionString { get; init; }
 
     public string? Host { get; init; }

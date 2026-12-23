@@ -8,7 +8,7 @@
     <ToolCommandName>meowquery</ToolCommandName>
     <PackageId>MeowQuery</PackageId>
     <!-- No RuntimeIdentifier: such a package installs a meowquery.cmd, and a host needs an .exe. -->
-    <Description>MCP server (stdio) for SQL Server and PostgreSQL.</Description>
+    <Description>MCP server (stdio) for SQL Server, PostgreSQL and SQLite.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
@@ -20,6 +20,8 @@
     <ProjectReference Include="../MeowQuery.Core/MeowQuery.Core.csproj" />
     <ProjectReference Include="../MeowQuery.Connectors.SqlServer/MeowQuery.Connectors.SqlServer.csproj" />
     <ProjectReference Include="../MeowQuery.Connectors.PostgreSql/MeowQuery.Connectors.PostgreSql.csproj" />
+    <ProjectReference Include="../MeowQuery.Connectors.Sqlite/MeowQuery.Connectors.Sqlite.csproj" />
+    <EmbeddedResource Include="../../demo/demo.sql" LogicalName="demo.sql" />
     <InternalsVisibleTo Include="MeowQuery.Protocol.Tests" />
   </ItemGroup>
 </Project>

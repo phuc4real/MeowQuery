@@ -8,7 +8,7 @@ using MeowQuery.Core.Tools;
 namespace MeowQuery.Core.Results;
 
 /// <summary>The answer of <c>explain_sql</c> (PRD §7.3). The plan is whole up to the size cap, which the 4,000-character cell cap
-/// doesn't touch. Above it a JSON plan loses its last nodes, deepest first, so it stays valid JSON; an XML plan is cut as text
+/// doesn't touch. Above it a JSON plan loses its last nodes, deepest first, so it stays valid JSON; an XML or text plan is cut as text
 /// (FR-2.5). A JSON plan goes in as JSON, not as a string of it: escaping every quote would cost tokens for nothing.</summary>
 public static class ExplainFormatter
 {
@@ -46,12 +46,15 @@ public static class ExplainFormatter
                 .Append(",\"analyze\":").Append(analyze ? "true" : "false")
                 .Append(",\"format\":\"").Append(result.Format).Append('"')
                 .Append(",\"plan\":").Append(planJson)
-                .Append(",\"elapsed_ms\":null,\"rows\":null,\"truncated\":").Append(truncated ? "true,\"truncated_reason\":\"size\"" : "false")
+                .Append(",\"elapsed_ms\":").Append(Number(result.ElapsedMs is { } ms ? Math.Round(ms, 3) : null)).Append(",\"rows\":").Append(Number(result.Rows))
+                .Append(",\"truncated\":").Append(truncated ? "true,\"truncated_reason\":\"size\"" : "false")
                 .Append(",\"messages\":[").Append(messagesJson).Append(']');
             if (leftOut > 0) text.Append(",\"messages_left_out\":").Append(leftOut);
             return text.Append("}}").ToString();
         }
     }
+
+    private static string Number(IFormattable? value) => value?.ToString(null, System.Globalization.CultureInfo.InvariantCulture) ?? "null";
 
     /// <summary>The longest start of the text whose JSON string fits.</summary>
     internal static (string Json, bool Truncated) FitText(string text, int room)

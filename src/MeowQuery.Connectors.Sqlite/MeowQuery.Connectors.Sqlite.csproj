@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <ProjectReference Include="../MeowQuery.Core/MeowQuery.Core.csproj" />
+    <InternalsVisibleTo Include="MeowQuery.Integration.Tests" />
+  </ItemGroup>
+</Project>

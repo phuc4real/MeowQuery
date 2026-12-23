@@ -88,10 +88,16 @@ public abstract class MaskingTests(ITestOutputHelper output) : IAsyncLifetime
     protected abstract string Schema { get; }
     protected abstract string Id { get; }
 
+    /// <summary>A UNION has no origin, so there only the name in the result counts: a limit of v1.0.</summary>
+    protected virtual string UnionRows => """[["123-45-6789"]]""";
+
     public abstract ValueTask InitializeAsync();
+
+    protected virtual void Clean() { }
 
     public ValueTask DisposeAsync()
     {
+        Clean();
         GC.SuppressFinalize(this);
         return ValueTask.CompletedTask;
     }
@@ -142,8 +148,7 @@ public abstract class MaskingTests(ITestOutputHelper output) : IAsyncLifetime
     [InlineData("SELECT DISTINCT ssn AS ssn FROM people")]
     public async Task Renamed_columns_are_followed(string sql)
     {
-        // A UNION has no origin, so there only the name in the result counts: a limit of v1.0.
-        var expected = sql.Contains("UNION") ? """[["123-45-6789"]]""" : """[["***"]]""";
+        var expected = sql.Contains("UNION") ? UnionRows : """[["***"]]""";
         Assert.Equal(expected, (await SqlAsync(sql, Pii)).Rows());
     }
 

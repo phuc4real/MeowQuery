@@ -42,6 +42,7 @@ internal static class ReadOnlyCheck
             if (token.Glued)
                 throw new ToolException(ErrorCodes.Validation, $"Put a space after the number in '{Short(token.Text)}'. It can be read in more than one way.");
         if (dialect.IsTSql) CheckTSql(statement.Tokens);
+        else if (dialect.IsSqlite) CheckSqlite(statement.Tokens);
         else CheckPostgres(statement.Tokens);
     }
 
@@ -121,6 +122,82 @@ internal static class ReadOnlyCheck
         }
     }
 
+    private static readonly HashSet<string> SqliteStarts = Words("SELECT WITH VALUES");
+
+    /// <summary>Reserved words, so without quotes each one is what it looks like. REPLACE is a function too, but as a write INTO follows it.</summary>
+    private static readonly HashSet<string> SqliteRefused = Words("INSERT UPDATE DELETE INTO");
+
+    private static readonly HashSet<string> SqliteExplained = Words("SELECT WITH VALUES INSERT UPDATE DELETE REPLACE");
+
+    /// <summary>Pragmas that only tell something, when no value is given.</summary>
+    private static readonly HashSet<string> SqlitePragmas = Words(
+        "APPLICATION_ID AUTO_VACUUM BUSY_TIMEOUT CACHE_SIZE COLLATION_LIST COMPILE_OPTIONS DATA_VERSION DATABASE_LIST ENCODING FOREIGN_KEYS FREELIST_COUNT " +
+        "FUNCTION_LIST JOURNAL_MODE JOURNAL_SIZE_LIMIT MAX_PAGE_COUNT MODULE_LIST PAGE_COUNT PAGE_SIZE PRAGMA_LIST QUERY_ONLY RECURSIVE_TRIGGERS SCHEMA_VERSION " +
+        "SYNCHRONOUS TEMP_STORE USER_VERSION");
+
+    /// <summary>Pragmas whose value is what to look at, not a new setting.</summary>
+    private static readonly HashSet<string> SqliteLookups = Words(
+        "TABLE_INFO TABLE_XINFO TABLE_LIST INDEX_LIST INDEX_INFO INDEX_XINFO FOREIGN_KEY_LIST FOREIGN_KEY_CHECK INTEGRITY_CHECK QUICK_CHECK");
+
+    private static readonly HashSet<string> SqliteFunctions = Words("LOAD_EXTENSION FTS3_TOKENIZER");
+
+    /// <summary>SQLite runs inside MeowQuery, and these change it for every source until it ends: a heap limit of 1 fails every later
+    /// call, and can't be raised again (spike S6).</summary>
+    private static readonly HashSet<string> SqliteProcessPragmas = Words("HARD_HEAP_LIMIT SOFT_HEAP_LIMIT TEMP_STORE_DIRECTORY DATA_STORE_DIRECTORY");
+
+    /// <summary>For every tool, not only the read-only ones.</summary>
+    public static void CheckProcess(SqlStatement statement)
+    {
+        if (statement.Tokens.Any(t => t.Is("PRAGMA")) && statement.Tokens.Select(NameOf).FirstOrDefault(n => n is not null && SqliteProcessPragmas.Contains(n)) is { } name)
+            throw new ToolException(ErrorCodes.Validation, $"PRAGMA {name.ToLowerInvariant()} changes MeowQuery itself, not the database, so no tool takes it. Nothing was executed.");
+    }
+
+    private static void CheckSqlite(IReadOnlyList<SqlToken> tokens)
+    {
+        if (tokens[0].Is("PRAGMA"))
+        {
+            CheckPragma(tokens);
+            return;
+        }
+        if (tokens[0].Is("EXPLAIN"))
+        {
+            // Nothing runs, whatever is explained. But a pragma can act while it is being prepared.
+            var at = At(1).Is("QUERY") && At(2).Is("PLAN") ? 3 : 1;
+            if (Match(At(at), SqliteExplained) is null) throw Refuse($"EXPLAIN {At(at).Text}".Trim());
+            return;
+        }
+        if (Match(tokens[0], SqliteStarts) is null) throw Refuse(tokens[0].Text);
+        foreach (var token in tokens)
+            if (Match(token, SqliteRefused) is { } word) throw Refuse(word);
+        if (SqliteFunction(tokens) is { } function) throw Refuse(function);
+
+        SqlToken At(int i) => i < tokens.Count ? tokens[i] : default;
+    }
+
+    /// <summary>PRAGMA [schema.]name, or name(value) for those that look something up.</summary>
+    private static void CheckPragma(IReadOnlyList<SqlToken> tokens)
+    {
+        var at = tokens.Count > 2 && tokens[2].IsSymbol('.') ? 3 : 1;
+        var name = at < tokens.Count ? NameOf(tokens[at]) : null;
+        var rest = tokens.Count - at - 1;
+        var lookup = name is not null && SqliteLookups.Contains(name);
+        if (name is not null && rest == 0 && (lookup || SqlitePragmas.Contains(name))) return;
+        if (lookup && rest == 3 && tokens[at + 1].IsSymbol('(') && tokens[at + 2].Kind != SqlTokenKind.Symbol && tokens[at + 3].IsSymbol(')')) return;
+        throw Refuse($"PRAGMA {name?.ToLowerInvariant()}{(rest > 0 ? " with a value" : "")}");
+    }
+
+    /// <summary>A function that loads code, or a pragma in the shape of a table that isn't on the lists.</summary>
+    private static string? SqliteFunction(IReadOnlyList<SqlToken> tokens)
+    {
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (NameOf(tokens[i]) is not { } name) continue;
+            if (SqliteFunctions.Contains(name) && i + 1 < tokens.Count && tokens[i + 1].IsSymbol('(')) return name.ToLowerInvariant() + "()";
+            if (name.StartsWith("PRAGMA_", StringComparison.Ordinal) && !SqlitePragmas.Contains(name[7..]) && !SqliteLookups.Contains(name[7..])) return name.ToLowerInvariant();
+        }
+        return null;
+    }
+
     private static readonly HashSet<string> ExplainStarts = Words("SELECT WITH INSERT UPDATE DELETE MERGE");
 
     /// <summary>What a statement of <see cref="ExplainStarts"/> may hold. Under SHOWPLAN nothing runs (spike S3), but analyze runs the
@@ -157,6 +234,12 @@ internal static class ReadOnlyCheck
 
                 SqlToken Next(int n) => i + n < tokens.Count ? tokens[i + n] : default;
             }
+            return;
+        }
+        if (dialect.IsSqlite)
+        {
+            // It does need the ';', and a call has one statement.
+            if (SqliteFunction(tokens) is { } function) throw NotExplainable(function);
             return;
         }
         for (var i = 0; i + 2 < tokens.Count; i++)

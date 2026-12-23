@@ -13,10 +13,12 @@ public sealed record ExecuteRequest(IReadOnlyList<SqlStatement> Statements, bool
 /// <param name="Analyze">Run it in a transaction that is rolled back, for the actual plan. Only on a tool that is not read-only.</param>
 public sealed record ExplainRequest(SqlStatement Statement, bool Analyze);
 
-/// <param name="Format">xml or json.</param>
+/// <param name="Format">xml, json or text.</param>
 /// <param name="Plans">As the engine wrote them, in order. SQL Server gives one per statement that ran, a trigger's included.</param>
 /// <param name="Messages">PRINT output, NOTICEs.</param>
-public sealed record ExplainResult(string Format, IReadOnlyList<string> Plans, IReadOnlyList<string> Messages);
+/// <param name="ElapsedMs">SQLite's actual plan has no run-time figures, so the run is timed.</param>
+/// <param name="Rows">With <paramref name="ElapsedMs"/>: the rows returned, or changed by a write.</param>
+public sealed record ExplainResult(string Format, IReadOnlyList<string> Plans, IReadOnlyList<string> Messages, double? ElapsedMs = null, long? Rows = null);
 
 /// <summary>One source. Its connections open on first use, and a failed one is tried again by the next call (FR-1.4).
 /// Failures are thrown: <see cref="ToolException"/> with a code, or the driver's own exception.</summary>

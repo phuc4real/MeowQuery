@@ -1,6 +1,6 @@
 # MeowQuery
 
-A local MCP server (stdio) that lets a coding agent read a database's schema, run queries and see execution plans, with read-only guardrails, best-effort masking of personal data, and an audit log. C# / .NET 10, for SQL Server and PostgreSQL 13 or later.
+A local MCP server (stdio) that lets a coding agent read a database's schema, run queries and see execution plans, with read-only guardrails, best-effort masking of personal data, and an audit log. C# / .NET 10, for SQL Server, PostgreSQL 13 or later, and SQLite.
 
 `product.md` has the requirements, `plan.md` the progress.
 
@@ -14,6 +14,8 @@ Needs the .NET 10 SDK.
 dotnet pack src/MeowQuery.Cli -c Release -o out
 dotnet tool install -g MeowQuery --source out
 ```
+
+`meowquery --demo` serves a small sample shop, made up and in memory, read-only and with masking on: `claude mcp add meow-demo -- C:\Users\me\.dotnet\tools\meowquery.exe --demo`.
 
 To replace an installed one, stop whatever runs it and run `dotnet tool uninstall -g MeowQuery` first: if the version is the same, `dotnet tool update` keeps the old one.
 
@@ -70,19 +72,19 @@ Each source gets three tools, or only those listed for it in `Tools`. With sever
 
 - **`execute_sql`** runs one or more statements, and stops at the first error. Results are cut at `MaxRows` rows and `MaxResponseChars` characters.
 - **`search_objects`** finds schemas, tables, views, columns, indexes, procedures and functions, in more or less detail.
-- **`explain_sql`** takes one `SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE` or `MERGE`. By default it returns the estimated plan, and nothing runs: XML from SQL Server, JSON from PostgreSQL.
+- **`explain_sql`** takes one `SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE` or `MERGE`. By default it returns the estimated plan, and nothing runs: XML from SQL Server, JSON from PostgreSQL, text from SQLite.
   - **SQL Server needs the SHOWPLAN permission:** `GRANT SHOWPLAN TO <user>` in the database.
   - **A plan of a write needs the right to make that write**, on both engines, even though nothing runs.
-  - **`analyze: true`** runs the statement in a transaction that is always rolled back, and returns the actual plan. Only on a tool that is not read-only. Identity and sequence values are used up all the same, and what a trigger or function does outside the transaction stays.
+  - **`analyze: true`** runs the statement in a transaction that is always rolled back, and returns the actual plan (on SQLite the same plan, with the time and the number of rows). Only on a tool that is not read-only. Identity and sequence values are used up all the same, and what a trigger or function does outside the transaction stays.
 
 SQL is split into statements at each `;`. On SQL Server everything from a `DECLARE` on stays one statement, so that the variables live. On a read-only tool `@@ROWCOUNT` is always 1 after a `;`, because MeowQuery checks the transaction after each statement.
 
 ## Security
 
-- **Read-only is a guardrail, not a permission boundary.** `ReadOnly` or `--readonly` refuses SQL that isn't known to be a read, and runs the rest in a transaction that is rolled back (SQL Server) or `READ ONLY` (PostgreSQL). Use a login that can only read wherever it matters.
+- **Read-only is a guardrail, not a permission boundary.** `ReadOnly` or `--readonly` refuses SQL that isn't known to be a read, and runs the rest in a transaction that is rolled back (SQL Server) or `READ ONLY` (PostgreSQL), or on a connection that can't write (SQLite). Use a login that can only read wherever it matters.
 - **Without `ReadOnly`, the agent can change data.** There is no confirmation in MeowQuery.
 - **Passwords** come from `${VAR}`. They are replaced by `***` in MeowQuery's messages, log and audit log.
-- **SQLite** is not built yet: calls to such a source fail.
+- **SQLite has no logins:** whoever can read the file sees all of it, and a tool without `ReadOnly` can `ATTACH` other files. A tool that may write creates a missing file at its first `execute_sql`.
 
 ### Windows authentication (SQL Server)
 
@@ -132,6 +134,7 @@ Masked columns are followed through aliases, joins, CTEs and subqueries. **Not m
 - Expressions: `UPPER(email)`, `email + ''`, `CAST(…)`, `MAX(email)`, unless their name in the result matches. The same goes for `UNION`.
 - What a condition gives away: `WHERE email LIKE 'a%'`.
 - On PostgreSQL, a column that a view renames. Write a rule for the view.
+- On SQLite, the second and later parts of a `UNION`: the first `SELECT` decides.
 - On SQL Server, renamed columns in the second and later result sets of one statement (a procedure's, or everything after a `DECLARE`), or where the server can't describe the statement.
 - Text in the database's errors and messages.
 
@@ -168,8 +171,8 @@ A setting comes from a flag, or else from an environment variable `MEOWQUERY__Se
 
 A source has an `Id` (at most 24 lower-case letters and digits, with single `_` or `-` between them), and may have a `Description` for the agent, `MaxRows` and `MaxPoolSize` (10). It says where to connect in one of three ways:
 
-- **`Dsn`**: `sqlserver://user:${PASSWORD}@host:1433/database?encrypt=true&trustServerCertificate=true` or `postgres://user:${PASSWORD}@host:5432/database?sslmode=verify-full&sslrootcert=ca.pem&search_path=app`. A password written out must be percent-encoded, one from `${VAR}` not.
-- **Fields**: `Type` (`sqlserver`, `postgres`), `Host`, `Port`, `Database`, `User`, `Password`. For SQL Server also `Authentication` (`sql`, `integrated`, `ntlm`), `Domain`, `Encrypt`, `TrustServerCertificate`, `InstanceName`, `ApplicationIntent`. For PostgreSQL also `SslMode` (`disable`, `require`, `verify-ca`, `verify-full`), `SslRootCert`, `SearchPath`.
+- **`Dsn`**: `sqlserver://user:${PASSWORD}@host:1433/database?encrypt=true&trustServerCertificate=true` or `postgres://user:${PASSWORD}@host:5432/database?sslmode=verify-full&sslrootcert=ca.pem&search_path=app`. A password written out must be percent-encoded, one from `${VAR}` not. For SQLite `sqlite:///C:/data/app.db`, or `sqlite:///./app.db` from the config file's folder.
+- **Fields**: `Type` (`sqlserver`, `postgres`, `sqlite`), `Host`, `Port`, `Database`, `User`, `Password`. For SQL Server also `Authentication` (`sql`, `integrated`, `ntlm`), `Domain`, `Encrypt`, `TrustServerCertificate`, `InstanceName`, `ApplicationIntent`. For PostgreSQL also `SslMode` (`disable`, `require`, `verify-ca`, `verify-full`), `SslRootCert`, `SearchPath`. SQLite has only `Path`.
 - **`ConnectionString`** with `Type`: the driver's own.
 
 `meowquery --help` lists the flags. `--dsn` with `--id` replaces the config file for one source; put a DSN that holds a password in `MEOWQUERY_DSN` instead, since other programs can see the arguments. The log goes to stderr and has no SQL or data in it.

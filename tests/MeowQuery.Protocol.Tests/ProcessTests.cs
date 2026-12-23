@@ -61,6 +61,9 @@ public sealed class ProcessTests(ITestOutputHelper output)
     [InlineData(2, "--dsn", "postgres://u@h", "--max-rows", "many")]
     [InlineData(2, "--id", "x")]
     [InlineData(2)]
+    [InlineData(2, "--demo", "--dsn", "postgres://u@h")]
+    [InlineData(2, "--demo", "--id", "x")]
+    [InlineData(0, "--demo", "--validate")]
     [InlineData(1, "--dsn", "postgres://u@h", "--validate")]
     public async Task Config_errors_and_validate_write_nothing_on_stdout(int expected, params string[] args)
     {
@@ -131,6 +134,60 @@ public sealed class ProcessTests(ITestOutputHelper output)
         using var server = new ServerProcess(["--dsn", Unreachable], (key, value));
         await server.AskAsync(ServerProcess.Initialize);
         Assert.Contains(warning, (await server.CloseAsync()).Stderr);
+    }
+
+    private static async Task<JsonNode> CallAsync(ServerProcess server, string tool, string arguments)
+    {
+        var call = Result(await server.AskAsync($$$"""{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"{{{tool}}}","arguments":{{{arguments}}}}}"""));
+        return JsonNode.Parse((string)call["content"]![0]!["text"]!)!;
+    }
+
+    /// <summary>FR-8, with a config in the environment that must not get in the way.</summary>
+    [Fact]
+    public async Task Demo_needs_nothing_else_and_masks()
+    {
+        using var server = new ServerProcess(["--demo"], ("MEOWQUERY_CONFIG", "no-such-file.json"), ("MEOWQUERY__Sources__0__Host", "h"));
+        Assert.Contains("Execute read-only SQL on the demo (sqlite) database.", await ToolsAsync(server));
+        var tables = await CallAsync(server, "search_objects", """{"object_type":"table"}""");
+        Assert.Equal(10, (int)tables["data"]!["count"]!);
+        var people = await CallAsync(server, "execute_sql", """{"sql":"SELECT full_name, email, phone, ip_address AS ip FROM customers WHERE id = 1; SELECT count(*) FROM order_items; PRAGMA foreign_key_check"}""");
+        var statements = people["data"]!["statements"]!;
+        Assert.Matches(@"^\[\[""\w\*+"",""\w\*\*\*@example\.com"",""\*+0101"",""\*\*\*""", statements[0]!["rows"]!.ToJsonString());
+        Assert.True((int)statements[1]!["rows"]![0]![0]! > 5000);
+        Assert.Equal("[]", statements[2]!["rows"]!.ToJsonString());
+        Assert.Equal("READONLY_VIOLATION", (string?)(await CallAsync(server, "execute_sql", """{"sql":"DELETE FROM orders"}"""))["code"]);
+        var plan = await CallAsync(server, "explain_sql", """{"sql":"SELECT * FROM orders WHERE customer_id = 7"}""");
+        Assert.Equal("SCAN orders", (string?)plan["data"]!["plan"]);
+        var (code, took, _, stderr) = await server.CloseAsync();
+        Assert.Equal(0, code);
+        Assert.True(took < TimeSpan.FromSeconds(1), took.ToString());
+        Assert.Contains("Masking is best-effort", stderr);
+    }
+
+    [Fact]
+    public async Task Stdin_closing_ends_a_running_sqlite_query()
+    {
+        using var server = new ServerProcess(["--demo"]);
+        await ToolsAsync(server);
+        await server.SendAsync("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"execute_sql","arguments":{"sql":"WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c"}}}""");
+        await Task.Delay(700, TestContext.Current.CancellationToken);
+        var (code, took, _, _) = await server.CloseAsync();
+        Assert.Equal(0, code);
+        Assert.True(took < TimeSpan.FromSeconds(1), took.ToString());
+    }
+
+    [Theory]
+    [InlineData(2, "does not exist", "--readonly")]
+    [InlineData(2, "does not exist", "--readonly", "--validate")]
+    [InlineData(0, "connected", "--validate")]
+    public async Task A_missing_sqlite_file_matters_when_no_tool_may_make_it(int expected, string text, params string[] args)
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"meowquery-{Guid.NewGuid():N}.db");
+        using var server = new ServerProcess(["--dsn", "sqlite:///" + file, .. args]);
+        var (code, _, _, stderr) = await server.CloseAsync();
+        Assert.Equal(expected, code);
+        Assert.Contains(text, stderr);
+        Assert.False(File.Exists(file));
     }
 
     [Fact]

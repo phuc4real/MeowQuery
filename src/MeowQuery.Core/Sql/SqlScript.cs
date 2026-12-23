@@ -29,6 +29,8 @@ public static class SqlScript
             throw new ToolException(ErrorCodes.Validation, "`GO` batch separator is supported from v1.1. Send each batch in its own call. Nothing was executed.");
         var statements = Split(sql, tokens, dialect);
         if (statements.Count == 0) throw new ToolException(ErrorCodes.Validation, "The SQL has no statement.");
+        if (dialect.IsSqlite)
+            foreach (var statement in statements) ReadOnlyCheck.CheckProcess(statement);
         if (readOnly)
             foreach (var statement in statements) ReadOnlyCheck.Check(statement, dialect);
         return statements;
@@ -79,7 +81,8 @@ public static class SqlScript
         }
         return statements;
 
-        // Inside BEGIN … END a ';' doesn't end the statement. In PostgreSQL only a CREATE FUNCTION body has one (BEGIN ATOMIC).
+        // Inside BEGIN … END a ';' doesn't end the statement. In PostgreSQL only a CREATE FUNCTION body has one (BEGIN ATOMIC),
+        // in SQLite only a CREATE TRIGGER.
         int Depth(int i)
         {
             var token = tokens[i];
@@ -88,7 +91,7 @@ public static class SqlScript
                 var next = i + 1 < tokens.Count ? tokens[i + 1] : default;
                 var block = dialect.IsTSql
                     ? !(next.Is("TRAN") || next.Is("TRANSACTION") || next.Is("DISTRIBUTED") || next.Is("DIALOG") || next.Is("CONVERSATION"))
-                    : tokens[first].Is("CREATE") && next.Is("ATOMIC");
+                    : tokens[first].Is("CREATE") && (dialect.IsSqlite ? tokens.Skip(first + 1).Take(2).Any(t => t.Is("TRIGGER")) : next.Is("ATOMIC"));
                 return block ? depth + 1 : depth;
             }
             if (depth > 0 && token.Is("CASE")) return depth + 1;

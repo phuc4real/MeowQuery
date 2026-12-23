@@ -3,6 +3,7 @@ using MeowQuery.Cli;
 using MeowQuery.Core;
 using MeowQuery.Core.Auditing;
 using MeowQuery.Connectors.PostgreSql;
+using MeowQuery.Connectors.Sqlite;
 using MeowQuery.Connectors.SqlServer;
 using MeowQuery.Core.Configuration;
 using MeowQuery.Core.Connectors;
@@ -39,11 +40,14 @@ if (config.Masking.Enabled) warnings.Add(MaskingEngine.Notice);
 var masks = config.Masking.PiiPreset || config.Masking.Rules.Count > 0;
 if (config.Masking.Enabled && !masks) warnings.Add("Masking.Enabled is true, but there are no Rules and no Presets, so nothing is masked");
 if (!config.Masking.Enabled && masks) warnings.Add("Masking has Rules or Presets, but Enabled is not true, so nothing is masked");
-foreach (var source in config.Sources.Where(s => !IsBuilt(s))) warnings.Add($"Source {source.Id}: {ToolDispatcher.NotBuilt(source)} Calls to it fail");
 // The text isn't shown: a part of a password that holds a ';' looks like an unknown key.
-var refused = config.Sources.Where(s => s.ConnectionString is not null && IsBuilt(s) && !Accepts(s)).ToList();
+var refused = config.Sources.Where(s => s.ConnectionString is not null && !Accepts(s)).ToList();
 if (refused.Count > 0)
     return await RefuseAsync([.. refused.Select(s => $"Source {s.Id}: ConnectionString has a key or a value that the driver doesn't accept (its text is not shown, it may hold a password)")], new Redactor(config.Sources));
+var registry = new ToolRegistry(config, options.ReadOnly);
+// A file that no tool may make has to be there (FR-1.4).
+var missing = config.Sources.Where(s => s.Engine == DbEngine.Sqlite && !MayCreate(s) && !SqliteConnector.FileExists(s)).ToList();
+if (missing.Count > 0) return await RefuseAsync([.. missing.Select(s => $"Source {s.Id}: the file '{s.FilePath}' does not exist, and the source's tools are read-only, so none of them can make it")], new Redactor(config.Sources));
 var dispatcher = new ToolDispatcher(config, Connect);
 
 if (options.Validate)
@@ -52,10 +56,9 @@ if (options.Validate)
     StandardStreams.Error.WriteLine($"The config is valid ({config.Sources.Count} source(s)).");
     var checks = await Task.WhenAll(config.Sources.Select(async source =>
     {
-        if (dispatcher.Connector(source.Id) is not { } connector) return (source.Id, Problem: "NOT checked");
         try
         {
-            await connector.CheckAsync(CancellationToken.None);
+            await dispatcher.Connector(source.Id).CheckAsync(CancellationToken.None);
             return (source.Id, Problem: null);
         }
         catch (Exception e) when (e is ToolException or System.Data.Common.DbException)
@@ -67,7 +70,6 @@ if (options.Validate)
     return checks.All(c => c.Problem is null) ? Ok : ConnectionError;
 }
 
-var registry = new ToolRegistry(config, options.ReadOnly);
 var audit = Audit(config.Audit, new Redactor(config.Sources));
 audit?.Startup(config.Sources);
 await McpHost.RunAsync(registry, dispatcher.CallAsync, new Redactor(config.Sources), StandardStreams.OpenInput(), StandardStreams.OpenOutput(), options.LogLevel, log =>
@@ -99,12 +101,27 @@ async Task<int> RefuseAsync(IReadOnlyList<string> reasons, Redactor redactor)
     return Fail(reasons);
 }
 
-bool Accepts(SourceConfig source) => source.Engine == DbEngine.SqlServer ? SqlServerConnector.Accepts(source, config.Defaults) : PostgresConnector.Accepts(source, config.Defaults);
+bool Accepts(SourceConfig source) => source.Engine switch
+{
+    DbEngine.SqlServer => SqlServerConnector.Accepts(source, config.Defaults),
+    DbEngine.PostgreSql => PostgresConnector.Accepts(source, config.Defaults),
+    _ => SqliteConnector.Accepts(source),
+};
 
-IDbConnector? Connect(SourceConfig source) =>
-    !IsBuilt(source) ? null : source.Engine == DbEngine.SqlServer ? new SqlServerConnector(source, config.Defaults) : new PostgresConnector(source, config.Defaults);
+IDbConnector Connect(SourceConfig source) => source.Engine switch
+{
+    DbEngine.SqlServer => new SqlServerConnector(source, config.Defaults),
+    DbEngine.PostgreSql => new PostgresConnector(source, config.Defaults),
+    _ => new SqliteConnector(source, config.Defaults, MayCreate(source), options.Input.Demo ? DemoSql() : null),
+};
 
-static bool IsBuilt(SourceConfig source) => source.Engine is DbEngine.SqlServer or DbEngine.PostgreSql;
+bool MayCreate(SourceConfig source) => registry.Tools.Any(t => t.Source == source && t.Kind == ToolKind.ExecuteSql && !t.ReadOnly);
+
+static string DemoSql()
+{
+    using var reader = new StreamReader(typeof(CommandLine).Assembly.GetManifestResourceStream("demo.sql")!);
+    return reader.ReadToEnd();
+}
 
 static int Fail(IEnumerable<string> reasons)
 {

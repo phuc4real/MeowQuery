@@ -17,9 +17,11 @@ public readonly record struct SqlToken(SqlTokenKind Kind, string Text, int Start
 /// <summary>Cuts SQL into tokens without its comments (FR-2.3). Each symbol is one character.</summary>
 public static partial class SqlLexer
 {
-    /// <exception cref="ToolException">A string, quoted name or comment without its end.</exception>
+    /// <exception cref="ToolException">A string, quoted name or comment without its end, or text that SQLite would read in another way.</exception>
     public static List<SqlToken> Tokenize(string sql, SqlDialect dialect)
     {
+        // SQLite's driver never comes back from a NUL (spike S6).
+        if (dialect.IsSqlite && sql.Contains('\0')) throw new ToolException(ErrorCodes.Validation, "The SQL has a NUL character. Nothing was executed.");
         var tokens = new List<SqlToken>();
         var i = 0;
         while (i < sql.Length)
@@ -27,13 +29,16 @@ public static partial class SqlLexer
             var c = sql[i];
             var next = i + 1 < sql.Length ? sql[i + 1] : '\0';
             var start = i;
-            if (c == '-' && next == '-') i = LineEnd(sql, i);
-            else if (c == '/' && next == '*') i = BlockCommentEnd(sql, i);
+            if (c == '-' && next == '-') i = LineEnd(sql, i, dialect);
+            else if (c == '/' && next == '*') i = BlockCommentEnd(sql, i, nests: !dialect.IsSqlite);
             else if (c == '\'') Add(SqlTokenKind.String, StringEnd(sql, i, escapes: false));
-            else if (!dialect.IsTSql && c is ('e' or 'E') && next == '\'') Add(SqlTokenKind.String, EscapeStringEnd(sql, i + 1));
+            else if (dialect.IsPostgres && c is ('e' or 'E') && next == '\'') Add(SqlTokenKind.String, EscapeStringEnd(sql, i + 1));
             else if (c == '"') AddName('"');
-            else if (c == '[' && dialect.IsTSql) AddName(']');
-            else if (c == '$' && !dialect.IsTSql && DollarTag(sql, i, dialect) is { } tag)
+            else if (c == '[' && !dialect.IsPostgres) AddName(']');
+            else if (c == '`' && dialect.IsSqlite) AddName('`');
+            else if (dialect.IsSqlite && c is '$' or '@' or ':' or '#' && HasBrackets(sql, i, dialect))
+                throw new ToolException(ErrorCodes.Validation, "A parameter name with '(' in it is not supported. Nothing was executed.");
+            else if (c == '$' && dialect.IsPostgres && DollarTag(sql, i, dialect) is { } tag)
             {
                 var close = sql.IndexOf(tag, i + tag.Length, StringComparison.Ordinal);
                 if (close < 0) throw Unterminated($"dollar-quoted string {tag}", sql, i);
@@ -56,8 +61,11 @@ public static partial class SqlLexer
 
             void AddName(char close)
             {
-                var end = QuotedEnd(sql, start, close);
-                tokens.Add(new SqlToken(SqlTokenKind.QuotedName, sql[(start + 1)..(end - 1)].Replace($"{close}{close}", $"{close}", StringComparison.Ordinal), start, end));
+                // In SQLite the first ']' ends a name.
+                var doubles = !(close == ']' && dialect.IsSqlite);
+                var end = QuotedEnd(sql, start, close, doubles);
+                var name = sql[(start + 1)..(end - 1)];
+                tokens.Add(new SqlToken(SqlTokenKind.QuotedName, doubles ? name.Replace($"{close}{close}", $"{close}", StringComparison.Ordinal) : name, start, end));
                 i = end;
             }
 
@@ -79,20 +87,33 @@ public static partial class SqlLexer
         return tokens;
     }
 
-    /// <summary>CR ends a comment too, on both engines.</summary>
-    private static int LineEnd(string sql, int i)
+    /// <summary>CR ends a comment too, but not on SQLite.</summary>
+    private static int LineEnd(string sql, int i, SqlDialect dialect)
     {
-        var end = sql.AsSpan(i).IndexOfAny('\r', '\n');
+        var end = dialect.IsSqlite ? sql.AsSpan(i).IndexOf('\n') : sql.AsSpan(i).IndexOfAny('\r', '\n');
         return end < 0 ? sql.Length : i + end;
     }
 
-    /// <summary>Comments nest on both engines.</summary>
-    private static int BlockCommentEnd(string sql, int start)
+    /// <summary>SQLite's <c>$name(…)</c> takes whatever is in the brackets, a quote too, as part of the name.</summary>
+    private static bool HasBrackets(string sql, int start, SqlDialect dialect)
+    {
+        var letters = 0;
+        for (var i = start + 1; i < sql.Length; i++)
+        {
+            if (dialect.IsWordPart(sql[i])) letters++;
+            else if (sql[i] == ':' && i + 1 < sql.Length && sql[i + 1] == ':') i++;
+            else return sql[i] == '(' && letters > 0;
+        }
+        return false;
+    }
+
+    /// <summary>Comments nest on SQL Server and PostgreSQL.</summary>
+    private static int BlockCommentEnd(string sql, int start, bool nests)
     {
         var depth = 0;
         for (var i = start; i + 1 < sql.Length; i++)
         {
-            if (sql[i] == '/' && sql[i + 1] == '*') { depth++; i++; }
+            if (sql[i] == '/' && sql[i + 1] == '*' && (nests || depth == 0)) { depth++; i++; }
             else if (sql[i] == '*' && sql[i + 1] == '/')
             {
                 i++;
@@ -128,7 +149,7 @@ public static partial class SqlLexer
             {
                 if (sql[i] is '\r' or '\n') { newLine = true; i++; }
                 else if (sql[i] is ' ' or '\t' or '\f' or '\v') i++;
-                else if (sql[i] == '-' && i + 1 < sql.Length && sql[i + 1] == '-') i = LineEnd(sql, i);
+                else if (sql[i] == '-' && i + 1 < sql.Length && sql[i + 1] == '-') i = LineEnd(sql, i, SqlDialect.PostgreSql);
                 else break;
             }
             if (!newLine || i >= sql.Length || sql[i] != '\'') return end;
@@ -136,12 +157,12 @@ public static partial class SqlLexer
         }
     }
 
-    private static int QuotedEnd(string sql, int start, char close)
+    private static int QuotedEnd(string sql, int start, char close, bool doubles)
     {
         for (var i = start + 1; i < sql.Length; i++)
         {
             if (sql[i] != close) continue;
-            if (i + 1 < sql.Length && sql[i + 1] == close) i++;
+            if (doubles && i + 1 < sql.Length && sql[i + 1] == close) i++;
             else return i + 1;
         }
         throw Unterminated("quoted name", sql, start);

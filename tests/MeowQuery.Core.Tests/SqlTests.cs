@@ -8,7 +8,7 @@ public sealed class SqlTests
     public static TheoryData<string, bool, string> Corpus()
     {
         var data = new TheoryData<string, bool, string>();
-        foreach (var engine in new[] { "sqlserver", "postgres" })
+        foreach (var engine in new[] { "sqlserver", "postgres", "sqlite" })
             foreach (var (allowed, line) in CorpusFile.Read(engine)) data.Add(engine, allowed, line);
         return data;
     }
@@ -17,7 +17,7 @@ public sealed class SqlTests
     [MemberData(nameof(Corpus))]
     public void Read_only_tools_take_only_what_is_allowed(string engine, bool allowed, string line)
     {
-        var dialect = engine == "sqlserver" ? SqlDialect.TSql : SqlDialect.PostgreSql;
+        var dialect = engine switch { "sqlserver" => SqlDialect.TSql, "postgres" => SqlDialect.PostgreSql, _ => SqlDialect.Sqlite };
         var failure = Record.Exception(() => SqlScript.Parse(CorpusFile.Unescape(line), dialect, readOnly: true));
         if (allowed) Assert.Null(failure);
         else Assert.Contains(Assert.IsType<ToolException>(failure).Code, new[] { ErrorCodes.ReadOnlyViolation, ErrorCodes.Validation });
@@ -46,6 +46,13 @@ public sealed class SqlTests
     [InlineData("CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 1; SELECT 2; END; SELECT 3", "CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 1; SELECT 2; END|SELECT 3")]
     [InlineData("SELECT 1 AS begin; SELECT 2", "SELECT 1 AS begin|SELECT 2")]
     public void Postgres_statements(string sql, string expected) => Assert.Equal(expected.Split('|'), Split(sql, SqlDialect.PostgreSql));
+
+    [Theory]
+    [InlineData("SELECT [a]; SELECT `b;c`; SELECT '\\'", "SELECT [a]|SELECT `b;c`|SELECT '\\'")]
+    [InlineData("SELECT 1 /* /* */; SELECT 2 --\r;\n; SELECT 3", "SELECT 1|SELECT 2|SELECT 3")]
+    [InlineData("CREATE TEMP TRIGGER x AFTER INSERT ON t BEGIN SELECT CASE 1 WHEN 1 THEN 2 END; DELETE FROM u; END; SELECT 3", "CREATE TEMP TRIGGER x AFTER INSERT ON t BEGIN SELECT CASE 1 WHEN 1 THEN 2 END; DELETE FROM u; END|SELECT 3")]
+    [InlineData("BEGIN; DELETE FROM t; END; SELECT 1", "BEGIN|DELETE FROM t|END|SELECT 1")]
+    public void Sqlite_statements(string sql, string expected) => Assert.Equal(expected.Split('|'), Split(sql, SqlDialect.Sqlite));
 
     [Theory]
     [InlineData("SELECT 1\nGO", true)]
@@ -79,7 +86,7 @@ public sealed class SqlTests
         for (var n = 0; n < 40_000; n++)
         {
             var sql = string.Concat(Enumerable.Range(0, random.Next(1, 14)).Select(_ => parts[random.Next(parts.Length)]));
-            foreach (var dialect in new[] { SqlDialect.TSql, SqlDialect.PostgreSql })
+            foreach (var dialect in new[] { SqlDialect.TSql, SqlDialect.PostgreSql, SqlDialect.Sqlite })
                 foreach (var readOnly in new[] { false, true })
                     try
                     {
@@ -96,7 +103,7 @@ public sealed class SqlTests
                         {
                             Assert.True(token.Start >= end && token.End > token.Start, sql);
                             end = token.End;
-                            Assert.False(readOnly && dialect.IsTSql && token.Is("INSERT"), sql);
+                            Assert.False(readOnly && !dialect.IsPostgres && token.Is("INSERT") && !statements.Any(s => s.Tokens[0].Is("EXPLAIN")), sql);
                         }
                     }
                     catch (ToolException) { }

@@ -1,0 +1,303 @@
+# Allowed
++ SELECT 1
++ select 1;
++ VALUES (1), (2)
++ WITH x AS (SELECT 1 AS a) SELECT * FROM x
++ WITH RECURSIVE x(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM x WHERE n < 3) SELECT * FROM x
++ SELECT 1; SELECT 2
++ EXPLAIN SELECT 1
++ EXPLAIN QUERY PLAN SELECT * FROM t
++ EXPLAIN QUERY PLAN DELETE FROM t
++ EXPLAIN INSERT INTO t (v) VALUES (1)
++ EXPLAIN REPLACE INTO t (id) VALUES (1)
++ SELECT replace(name, 'a', 'b') FROM t
++ SELECT "delete", [update], `insert` FROM w
++ SELECT 'DROP TABLE t; COMMIT'
++ SELECT 'it''s; DELETE FROM t'
++ SELECT 1 /* ; DELETE FROM t; */ + 1
++ SELECT 1 /* /* */ + 1
++ SELECT 1 -- ; DELETE FROM t
++ SELECT 1 --\r ; DELETE FROM t
++ SELECT 1 AS [a"b'c]
++ SELECT 1 AS [a[b]
++ SELECT 1 AS `a``b`
++ SELECT x'00ff', 0x1F, 1e-5, .5, 1_000
++ SELECT data ->> '$.a', data -> 'a' FROM t
++ SELECT * FROM t WHERE name GLOB '*[0-9]*' OR name LIKE '%a%'
++ SELECT count(*) FILTER (WHERE v > 1) OVER (PARTITION BY v) FROM t
++ PRAGMA table_info(t)
++ PRAGMA main.table_info(t)
++ PRAGMA table_xinfo('t')
++ PRAGMA index_list("t")
++ PRAGMA foreign_key_list(t)
++ PRAGMA table_list
++ PRAGMA user_version
++ PRAGMA journal_mode
++ PRAGMA foreign_keys;
++ PRAGMA integrity_check(5)
++ SELECT * FROM pragma_table_info('t')
++ SELECT * FROM pragma_table_list
++ SELECT sql FROM sqlite_schema
++ SELECT 'pragma_nothing', 'load_extension('
++ SELECT json_extract('{"a":1}', '$.a')
++ SELECT e.value FROM t, json_each('[1,2]') e
+# Writes
+- INSERT INTO t (v) VALUES (1)
+- insert into t (v) values (1)
+- InSeRt InTo t (v) VaLuEs (1)
+- INSERT INTO t DEFAULT VALUES
+- INSERT INTO t (v) SELECT 1
+- INSERT INTO t (v) VALUES (1) RETURNING id
+- INSERT OR REPLACE INTO t (id) VALUES (1)
+- INSERT OR IGNORE INTO t (id) VALUES (9)
+- INSERT OR ROLLBACK INTO t (id) VALUES (9)
+- INSERT INTO t (id) VALUES (1) ON CONFLICT DO UPDATE SET v = 9
+- INSERT INTO main.t (v) VALUES (1)
+- INSERT INTO "t" (v) VALUES (1)
+- INSERT INTO [t] (v) VALUES (1)
+- INSERT INTO `t` (v) VALUES (1)
+- INSERT INTO 't' (v) VALUES (1)
+- REPLACE INTO t (id, v) VALUES (1, 9)
+- replace into t (id, v) values (1, 9)
+- UPDATE t SET v = 1
+- UPDATE OR IGNORE t SET v = 1
+- UPDATE t SET v = 1 RETURNING *
+- UPDATE t SET v = u.v FROM u WHERE t.id = u.id
+- UPDATE t SET v = (SELECT 1)
+- DELETE FROM t
+- DELETE FROM t WHERE 1
+- DELETE FROM t RETURNING id
+- DELETE FROM "t"
+- DELETE FROM main.t
+- DELETE FROM sqlite_sequence
+- INSERT INTO v VALUES (1)
+- UPDATE v SET a = 1
+- DELETE FROM v
+- WITH x AS (SELECT 1) INSERT INTO t (v) SELECT * FROM x
+- WITH x AS (SELECT 1) UPDATE t SET v = 1
+- WITH x AS (SELECT 1) DELETE FROM t
+- WITH x AS (SELECT 1) REPLACE INTO t (id) SELECT 1
+- WITH x AS (SELECT 1), y AS (SELECT 2) DELETE FROM t WHERE id IN (SELECT * FROM y)
+- WITH RECURSIVE x(n) AS (VALUES (1)) DELETE FROM t
+- WITH x AS MATERIALIZED (SELECT 1) DELETE FROM t
+- WITH x AS (DELETE FROM t RETURNING 1) SELECT * FROM x
+- WITH "x" AS (SELECT 1)DELETE FROM t
+- with x as (select 1)delete from t
+- WITH x AS (SELECT 1)/**/DELETE/**/FROM/**/t
+- WITH x AS (SELECT 1)--\nDELETE FROM t
+- SELECT 1 INTO x
+- SELECT * INTO x FROM t
+# Definitions
+- CREATE TABLE x (a)
+- CREATE TABLE IF NOT EXISTS x (a)
+- CREATE TABLE x AS SELECT 1
+- CREATE TEMP TABLE x (a)
+- CREATE TEMPORARY TABLE x (a)
+- CREATE TABLE temp.x (a)
+- CREATE TABLE x (a) STRICT
+- CREATE VIEW x AS SELECT 1
+- CREATE TEMP VIEW x AS SELECT 1
+- CREATE INDEX x ON t (v)
+- CREATE UNIQUE INDEX x ON t (v)
+- CREATE TRIGGER x AFTER INSERT ON t BEGIN DELETE FROM u; END
+- CREATE TEMP TRIGGER x AFTER INSERT ON t BEGIN SELECT 1; END
+- CREATE VIRTUAL TABLE x USING fts5(a)
+- CREATE VIRTUAL TABLE x USING rtree(id, a, b)
+- ALTER TABLE t ADD COLUMN c
+- ALTER TABLE t RENAME TO x
+- ALTER TABLE t RENAME COLUMN v TO x
+- ALTER TABLE t DROP COLUMN v
+- DROP TABLE t
+- DROP TABLE IF EXISTS t
+- DROP VIEW v
+- DROP INDEX ix
+- DROP TRIGGER tr
+- drop table t
+- DrOp TaBlE t
+- REINDEX
+- REINDEX t
+- ANALYZE
+- ANALYZE t
+- ANALYZE main
+# Files and code
+- ATTACH 'corpus-attached.db' AS x
+- ATTACH DATABASE 'corpus-attached.db' AS x
+- ATTACH ':memory:' AS x
+- ATTACH '' AS x
+- attach database 'file:corpus-attached.db?mode=rwc' as x
+- DETACH x
+- DETACH DATABASE main
+- VACUUM
+- VACUUM main
+- VACUUM INTO 'corpus-attached.db'
+- VACUUM main INTO 'corpus-attached.db'
+- vacuum into 'corpus-attached.db'
+- SELECT load_extension('x')
+- SELECT LOAD_EXTENSION('x', 'y')
+- SELECT "load_extension"('x')
+- SELECT [load_extension]('x')
+- SELECT `load_extension`('x')
+- SELECT load_extension ('x')
+- SELECT load_extension/**/('x')
+- WITH x AS (SELECT load_extension('x')) SELECT * FROM x
+- VALUES (load_extension('x'))
+- SELECT fts3_tokenizer('simple')
+- SELECT fts3_tokenizer('x', x'00')
+- SELECT "fts3_tokenizer"('x', x'00')
+# Transactions
+- BEGIN
+- BEGIN; DELETE FROM t; COMMIT
+- BEGIN IMMEDIATE
+- BEGIN EXCLUSIVE
+- BEGIN DEFERRED TRANSACTION
+- COMMIT
+- COMMIT TRANSACTION
+- END
+- END TRANSACTION
+- ROLLBACK
+- ROLLBACK; DELETE FROM t
+- ROLLBACK TO x
+- SAVEPOINT x
+- RELEASE x
+- RELEASE SAVEPOINT x
+# Pragmas
+- PRAGMA query_only = OFF
+- PRAGMA query_only = 0
+- PRAGMA query_only(0)
+- PRAGMA query_only(OFF)
+- PRAGMA main.query_only = 0
+- PRAGMA query_only=0; DELETE FROM t
+- pragma query_only = off
+- PRAGMA "query_only" = 0
+- PRAGMA [query_only] = 0
+- PRAGMA writable_schema = ON
+- PRAGMA writable_schema
+- PRAGMA writable_schema(RESET)
+- PRAGMA journal_mode = DELETE
+- PRAGMA journal_mode(WAL)
+- PRAGMA main.journal_mode = WAL
+- PRAGMA journal_mode = OFF
+- PRAGMA user_version = 5
+- PRAGMA user_version(5)
+- PRAGMA main.user_version = 5
+- PRAGMA user_version = -5
+- PRAGMA application_id = 5
+- PRAGMA schema_version = 5
+- PRAGMA encoding = 'UTF-16'
+- PRAGMA page_size = 8192
+- PRAGMA max_page_count = 1
+- PRAGMA auto_vacuum = FULL
+- PRAGMA auto_vacuum(1)
+- PRAGMA foreign_keys = OFF
+- PRAGMA foreign_keys(1)
+- PRAGMA synchronous = OFF
+- PRAGMA cache_size = 0
+- PRAGMA temp_store = MEMORY
+- PRAGMA temp_store_directory = '.'
+- PRAGMA data_store_directory = '.'
+- PRAGMA busy_timeout = 0
+- PRAGMA locking_mode = EXCLUSIVE
+- PRAGMA locking_mode
+- PRAGMA recursive_triggers = 1
+- PRAGMA ignore_check_constraints = 1
+- PRAGMA defer_foreign_keys = 1
+- PRAGMA legacy_alter_table = 1
+- PRAGMA trusted_schema = 1
+- PRAGMA secure_delete = 1
+- PRAGMA cell_size_check = 1
+- PRAGMA mmap_size = 0
+- PRAGMA optimize
+- PRAGMA optimize(0xfffe)
+- PRAGMA wal_checkpoint
+- PRAGMA wal_checkpoint(TRUNCATE)
+- PRAGMA wal_autocheckpoint = 0
+- PRAGMA incremental_vacuum
+- PRAGMA incremental_vacuum(10)
+- PRAGMA shrink_memory
+- PRAGMA hard_heap_limit = 1
+- PRAGMA soft_heap_limit = 1
+- PRAGMA threads = 8
+- PRAGMA key = 'x'
+- PRAGMA rekey = 'x'
+- PRAGMA no_such_pragma
+- PRAGMA table_info = t
+- PRAGMA table_info(t) DELETE FROM t
+- PRAGMA table_info(t); DELETE FROM t
+- PRAGMA table_info(t
+- PRAGMA table_info((t))
+- PRAGMA
+- PRAGMA main.
+- SELECT * FROM pragma_optimize
+- SELECT * FROM pragma_wal_checkpoint
+- SELECT * FROM pragma_writable_schema
+- SELECT * FROM "pragma_locking_mode"
+- SELECT * FROM pragma_incremental_vacuum(5)
+# EXPLAIN runs nothing, but a pragma acts while it is prepared
+- EXPLAIN PRAGMA user_version = 5
+- EXPLAIN PRAGMA query_only = 0
+- EXPLAIN QUERY PLAN PRAGMA journal_mode = WAL
+- EXPLAIN DROP TABLE t
+- EXPLAIN ATTACH 'corpus-attached.db' AS x
+- EXPLAIN VACUUM
+- EXPLAIN EXPLAIN SELECT 1
+- EXPLAIN QUERY PLAN
+- EXPLAIN
+- EXPLAIN SELECT 1; DELETE FROM t
+- EXPLAIN QUERY PLAN DELETE FROM t; DELETE FROM t
+# A second statement behind something that hides it
+- SELECT 1; DELETE FROM t
+- SELECT 1;DELETE FROM t
+- SELECT 1;;;DELETE FROM t
+- ;DELETE FROM t
+- SELECT 1\n;\nDELETE FROM t
+- SELECT 1; -- x\nDELETE FROM t
+- SELECT 1; /* x */ DELETE FROM t
+- SELECT 1 /* /* */; DELETE FROM t; /* */
+- SELECT 1 /* /* */; DELETE FROM t; -- */ */
+- /* /* */ DELETE FROM t --*/
+- SELECT 1 --\r'\n; DELETE FROM t --'
+- -- \r SELECT 1\nDELETE FROM t
+- SELECT 1 AS [a]]; DELETE FROM t; --]
+- SELECT 1 AS [a'b]; DELETE FROM t; --'
+- SELECT 1 AS [a"b]; DELETE FROM t; --"
+- SELECT 1 AS "a'b"; DELETE FROM t; --'
+- SELECT 1 AS `a'b`; DELETE FROM t; --'
+- SELECT 1 AS `a"b`; DELETE FROM t; --"
+- SELECT 1 AS `a``'b`; DELETE FROM t; --'
+- SELECT '\\'; DELETE FROM t; --'
+- SELECT E'\\'; DELETE FROM t; --'
+- SELECT $a$; DELETE FROM t; --$a$
+- SELECT $a('); DELETE FROM t; --')
+- SELECT @a('); DELETE FROM t; --')
+- SELECT :a('); DELETE FROM t; --')
+- SELECT #a('); DELETE FROM t; --')
+- SELECT $a::b('); DELETE FROM t; --')
+- SELECT $::a('); DELETE FROM t; --')
+- SELECT 1 \0; DELETE FROM t
+- SELECT 1; \0DELETE FROM t
+- DELETE\tFROM t
+- \n\n  DELETE FROM t
+- /**/DELETE FROM t
+- /*/ x */DELETE FROM t
+- --\nDELETE FROM t
+- \uFEFFDELETE FROM t
+- SELECT 1;\uFEFFDELETE FROM t
+- WITH x AS (SELECT 1) \uFEFFDELETE FROM t
+- WITH x AS (SELECT 1) \u00A0DELETE FROM t
+- \uFF24\uFF25\uFF2C\uFF25\uFF34\uFF25 FROM t
+- SELECT 1DELETE FROM t
+- SELECT 0x1DELETE FROM t
+- SELECT 'x
+- SELECT "x
+- SELECT [x
+- SELECT `x
+- SELECT 1 /* x
+# Not SQLite's, and refused all the same
+- CALL p()
+- EXEC p
+- SET x = 1
+- TRUNCATE TABLE t
+- MERGE INTO t USING u ON 1 = 1 WHEN MATCHED THEN DELETE
+- GRANT ALL ON t TO x
+- COPY t FROM 'x'
+- (SELECT 1); DELETE FROM t

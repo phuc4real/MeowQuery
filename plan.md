@@ -3,7 +3,7 @@
 > Builds v1.0 of `product.md` (PRD v1.0.12): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). M4 built and used on a company server, version 1.0.1; MeowHub with `ntlm` is left. M5 optional.
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). M4 built and used on a company server, version 1.0.1, also through MeowHub: **M4 done** (2026-12-23). **M5 built** (2026-12-23), not released.
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -275,14 +275,26 @@ Starts when Q1 is answered: the company SQL Server is reachable with an AD accou
 - [x] `integrated` (FR-1.5) and `ntlm` (FR-1.6): one `LogonUser` token per source, kept until the process ends; warning for `ntlm` with `encrypt=false`; `dbPrincipal` in the audit.
   - Built 2026-12-23. 1,074 tests pass on Windows, 3 of them new. `integrated` was tried on a LocalDB instance made for it, with `--validate`. The spike logged in to a company server through NTLM (S5, part 2). MeowQuery itself connected to the same server with `--validate`. The owner confirmed that its database holds no real PII, and used the 3 tools on it from Claude Code directly: the right login and database, tables listed, rows read, an estimated plan, `DELETE` refused with `READONLY_VIOLATION`. The audit file has every call, as `ntlm:`.
   - Not tried: a wrong password on the real domain (it counts towards the lockout; done against the made-up server), and `integrated` on a machine in the domain.
-  - [ ] The same through MeowHub (FR-12 AC), with 1.0.1.
+  - [x] The same through MeowHub, with 1.0.1 (2026-12-23). The 3 tools were used from Claude Code: rows, a table's summary, an estimated plan. The audit file has the `execute_sql` as `ntlm:`, from client `MeowHub` for `claude-code`. The rest of the FR-12 AC doesn't depend on how the source logs in and was checked in M3.3; a refused `DELETE` was not tried again on this path.
+  - **Found:** `dotnet tool install` without `-g` installs into the repository's tool manifest, and MeowHub goes on using the old global one.
 - [x] Company sources set `ReadOnly: true` (R-13).
 - Tests: FR-1 AC for `integrated` and `ntlm`, by hand on the owner's laptop, recorded here. The token handling is tested against a made-up server that notes which account logs in (`FakeNtlmServer`, Windows only), with the real Win32 calls.
 
 ### M5: SQLite and `--demo` (optional)
 
-- [ ] SQLite lexer rules; `Microsoft.Data.Sqlite` connector; `Mode=ReadOnly` + `PRAGMA query_only = ON` for read-only tools; writes serialized (§8); the file created on first use, or checked at startup when every tool is read-only (FR-1.4); `search_objects` through `sqlite_schema` and pragmas; `EXPLAIN QUERY PLAN` and the timed `analyze`; ≥ 200 corpus cases.
-- [ ] `--demo` (FR-8): a bundled SQLite DB (about 10 tables, fake PII), built by a script in `demo/`, with the `pii` preset on, read-only.
+- [x] **Spike S6** (`docs/spikes/s6-sqlite.md`): how SQLite cuts SQL, what gets past `Mode=ReadOnly`, cancelling, locks, column origins.
+- [x] SQLite lexer rules; `Microsoft.Data.Sqlite` connector; `Mode=ReadOnly` + `PRAGMA query_only = ON` for read-only tools; writes serialized (§8); the file created on first use, or checked at startup when every tool is read-only (FR-1.4); `search_objects` through `sqlite_schema` and pragmas; `EXPLAIN QUERY PLAN` and the timed `analyze`; ≥ 200 corpus cases.
+- [x] `--demo` (FR-8): a bundled SQLite DB (about 10 tables, fake PII), built by a script in `demo/`, with the `pii` preset on, read-only.
+
+Built (2026-12-23). 1,427 tests on Windows (Core 1,084, integration 302, protocol 41). In the last full run the start-up test failed at 1,094 ms on a busy machine, and passed when run again (see below).
+- **Corpus:** 252 refused cases and 42 allowed ones; the file is the same byte for byte afterwards. Layer 2 alone (classifier left out) also leaves it unchanged, and no other file appears.
+- **Found by running the corpus without the classifier:** `PRAGMA hard_heap_limit = 1` breaks the whole process. Refused on every tool.
+- **Found in the spike:** the driver never returns from SQL with a NUL, and `VACUUM INTO` writes a file on a read-only connection.
+- **Masking latency** (the test of M3.1): median 15.81 → 16.54 ms (+4.6%), within the 10%.
+- **Demo:** 10 tables and a view, made in memory by `demo/demo.sql` instead of a database file in the repository. Tried with the tool installed from a local feed into a folder of its own.
+- **The package grew from 5 to 22 MB**: SQLite's native library for every platform.
+- **Start-up**, 11 runs each in turn on a busy machine: 1.0.1 min 572, median 843 ms; with SQLite min 592, median 898 ms.
+- **Not tested:** the test suites on Linux (only the installed package was tried there, in a container: demo, a write, a read, a refused `DELETE`); SQLite sources through MeowHub, a database in WAL mode, on a network drive, or above a few MB.
 
 ## Requirement map
 

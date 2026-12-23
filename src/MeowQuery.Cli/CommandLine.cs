@@ -16,13 +16,13 @@ internal sealed class CommandLine
     private readonly Option<bool> _readOnly = new("--readonly") { Description = "Force every tool read-only [env: MEOWQUERY_READONLY]" };
     private readonly Option<string?> _maxRows = new("--max-rows") { Description = "Default row cap, 0 = unlimited (default: 400) [env: MEOWQUERY_MAX_ROWS]", HelpName = "n" };
     private readonly Option<string?> _timeout = new("--query-timeout") { Description = "Default query timeout in seconds (default: 40) [env: MEOWQUERY_QUERY_TIMEOUT]", HelpName = "s" };
-    private readonly Option<bool> _demo = new("--demo") { Description = "Sample SQLite database (not built yet)" };
+    private readonly Option<bool> _demo = new("--demo") { Description = "A sample SQLite database in memory, read-only, with masking on" };
     private readonly Option<bool> _validate = new("--validate") { Description = "Check the config and connectivity, then exit" };
     private readonly Option<string?> _logLevel = new("--log-level") { Description = "Log level on stderr (default: Information) [env: MEOWQUERY_LOG_LEVEL]", HelpName = "level" };
 
     public CommandLine()
     {
-        Root = new RootCommand("MeowQuery: a local MCP server (stdio) for SQL Server and PostgreSQL.")
+        Root = new RootCommand("MeowQuery: a local MCP server (stdio) for SQL Server, PostgreSQL and SQLite.")
         {
             _config, _dsn, _id, _readOnly, _maxRows, _timeout, _demo, _validate, _logLevel,
         };
@@ -43,21 +43,22 @@ internal sealed class CommandLine
         var config = parsed.GetValue(_config);
         var dsn = parsed.GetValue(_dsn);
         var id = parsed.GetValue(_id);
+        var demo = parsed.GetValue(_demo);
+        if (demo && (config ?? dsn ?? id) is not null) errors.Add("--demo cannot be combined with --config, --dsn or --id");
         if (config is not null && dsn is not null) errors.Add("--config and --dsn cannot be combined");
         // A flag wins over the other one's environment variable.
-        if (config is null && dsn is null)
+        if (config is null && dsn is null && !demo)
         {
             config = Env("MEOWQUERY_CONFIG");
             dsn = Env("MEOWQUERY_DSN");
             if (config is not null && dsn is not null) errors.Add("MEOWQUERY_CONFIG and MEOWQUERY_DSN cannot be combined");
         }
-        if (parsed.GetValue(_demo)) errors.Add("--demo is not built yet");
-        else if (config is null && dsn is null) errors.Add("give --config <path> or --dsn <dsn>");
-        if (id is not null && dsn is null) errors.Add("--id goes with --dsn. In a config file, the source has its own Id");
+        if (config is null && dsn is null && !demo) errors.Add("give --config <path>, --dsn <dsn> or --demo");
+        if (id is not null && dsn is null && !demo) errors.Add("--id goes with --dsn. In a config file, the source has its own Id");
 
         var input = new ConfigInput(
             env, config, dsn, id ?? Env("MEOWQUERY_ID"),
-            Number(_maxRows, "MEOWQUERY_MAX_ROWS"), Number(_timeout, "MEOWQUERY_QUERY_TIMEOUT"), OperatingSystem.IsWindows());
+            Number(_maxRows, "MEOWQUERY_MAX_ROWS"), Number(_timeout, "MEOWQUERY_QUERY_TIMEOUT"), OperatingSystem.IsWindows(), Demo: demo);
 
         var readOnly = parsed.GetValue(_readOnly);
         if (!readOnly && env.TryGetValue("MEOWQUERY_READONLY", out var text) && !bool.TryParse(text, out readOnly))
@@ -71,7 +72,7 @@ internal sealed class CommandLine
         if (levelText is not null && (int.TryParse(levelText, out _) || !Enum.TryParse(levelText, ignoreCase: true, out level)))
             errors.Add($"--log-level: '{levelText}' is not one of: {string.Join(", ", Enum.GetNames<LogLevel>())}");
 
-        return errors.Count == 0 ? new CliOptions(input, readOnly, parsed.GetValue(_validate), level) : null;
+        return errors.Count == 0 ? new CliOptions(input, readOnly || demo, parsed.GetValue(_validate), level) : null;
 
         string? Env(string name) => env.TryGetValue(name, out var value) && value.Length > 0 ? value : null;
 

@@ -102,18 +102,26 @@ internal sealed partial class SourceReader(bool isWindows, string baseDirectory,
             if (dsn is not null || fields.Count > 0)
                 r.Error("ConnectionString", "cannot be combined with Dsn or connection fields. Only Type goes with it");
             if (engine is null && r.Raw("Type") is null) r.Error("Type", "is required with ConnectionString");
+            string? file = null;
             try
             {
-                _ = new DbConnectionStringBuilder { ConnectionString = raw };
+                var builder = new DbConnectionStringBuilder { ConnectionString = raw };
+                if (engine == DbEngine.Sqlite)
+                    file = new[] { "Data Source", "DataSource", "Filename" }.Select(k => builder.TryGetValue(k, out var v) ? v as string : null).FirstOrDefault(v => !string.IsNullOrEmpty(v));
             }
             catch (ArgumentException)
             {
                 r.Error("ConnectionString", "is not a valid connection string (its text is not shown, it may hold a password)");
                 return null;
             }
+            if (engine == DbEngine.Sqlite && (file is null || file.StartsWith("file:", StringComparison.OrdinalIgnoreCase)))
+            {
+                r.Error("ConnectionString", "needs a Data Source with the path of the file, not a file: URI");
+                return null;
+            }
             return engine is null ? null : new SourceConfig
             {
-                Id = id, Description = description, Engine = engine.Value, ConnectionString = raw, MaxPoolSize = pool, MaxRows = maxRows,
+                Id = id, Description = description, Engine = engine.Value, ConnectionString = raw, MaxPoolSize = pool, MaxRows = maxRows, FilePath = FullPath(file),
             };
         }
 
@@ -127,9 +135,11 @@ internal sealed partial class SourceReader(bool isWindows, string baseDirectory,
             return new SourceConfig
             {
                 Id = id, Description = description, Engine = DbEngine.Sqlite, MaxPoolSize = pool, MaxRows = maxRows,
-                FilePath = file == ":memory:" ? file : Path.GetFullPath(file, baseDirectory),
+                FilePath = FullPath(file),
             };
         }
+
+        string? FullPath(string? file) => file is null or ":memory:" ? file : Path.GetFullPath(file, baseDirectory);
 
         SourceConfig ReadServer()
         {

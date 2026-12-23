@@ -31,6 +31,7 @@
 | v1.0.10 | Settled while building M3.1 and M3.2. **Masking (FR-10.4):** how each driver tells a column's origin (spike S4), what matches by name only, `Masking.Enabled` no longer refused, the notice in ASCII (stderr has the console's code page on Windows). The 10% limit is missed on SQL Server on a fast local database. **Audit (FR-11):** a file per process, `eventId` is a UUIDv7, when a `config_error` can be recorded. `@@ROWCOUNT` (FR-2.3) |
 | v1.0.11 | **D-26:** SQL Server is excepted from the 10% masking latency limit (FR-10 AC). **MeowHub re-check** against `72a99a7` (v0.3.0): what MeowQuery relies on is unchanged; secrets are found in more escaped forms, a slow answer begins after 5 s, Omni and `_fields` moved from M8 to M12, and `_fields` can be turned off per server (O-7 answered). O-5 closed. The package is portable, not ReadyToRun (§5.1, §8), as built since M1.5 |
 | v1.0.12 | Settled while building M4 (FR-1.6, spike S5): SqlClient's pool can't tell two `ntlm` sources apart by itself, so each has its own connection string; no reconnect inside a command; after a login the domain refused, no new try for 5 minutes, against account lockout |
+| v1.0.13 | Settled while building M5 (SQLite, `--demo`; spike S6): no attached databases on a read-only tool, since `VACUUM INTO` writes a file even there; pragmas that change the whole process are refused on every tool; SQL with a NUL is refused (FR-4.1); locks and the time limit (FR-4.3); how columns are followed, views included (FR-10.4); a missing file (FR-1.4); the demo database is built in memory from `demo/demo.sql` (FR-8) |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -225,7 +226,8 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 - **Startup never connects to a database** (FR-12, MH-2). Sources connect on first use, and `tools/list` is computed from the config alone.
 - An unreachable database, or failed authentication, is reported when a tool is called: `SOURCE_UNAVAILABLE` with the reason. The next call tries again.
 - `--validate` (FR-7) is the explicit connectivity check.
-- SQLite files are created only if at least one tool on the source is not read-only, as in DBHub **[Fact]**, and only on first use, since startup does no database I/O. When every tool on the source is read-only, startup checks that the file exists and fails if it doesn't.
+- SQLite files are created only if at least one tool on the source is not read-only, as in DBHub **[Fact]**, and only on first use, since startup does no database I/O. When every tool on the source is read-only, startup checks that the file exists and fails if it doesn't. The first `execute_sql` of a tool that may write makes the file; until then the other tools answer `SOURCE_UNAVAILABLE`, and `--validate` accepts that it is missing.
+- A SQLite source has no pool: each call opens the file and closes it, so that no idle connection keeps it locked. A `:memory:` database lives in one connection until MeowQuery ends. In a raw `ConnectionString`, `Password`, `Mode=Memory` and `file:` URIs are refused.
 
 **FR-1.5 SQL Server `integrated`.**
 - Uses `Integrated Security=true` with the identity of the current process (SSPI on Windows: Kerberos, or NTLM fallback).
@@ -281,7 +283,7 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 **FR-2.3 `execute_sql`**
 - Input: `sql` (string, required).
 - Runs one or more `;`-separated statements in order. Splitting uses an engine-aware lexer that respects strings, `[brackets]`, `"identifiers"`, comments, and PostgreSQL `$tag$` quoting.
-- **SQL Server exceptions to the `;` split:** a `BEGIN … END` block, a module's body (`CREATE PROCEDURE …`), `IF …; ELSE …`, and everything from a `DECLARE` on stay one statement, because a cut would change or break them. PostgreSQL's `BEGIN ATOMIC … END` body also stays whole.
+- **SQL Server exceptions to the `;` split:** a `BEGIN … END` block, a module's body (`CREATE PROCEDURE …`), `IF …; ELSE …`, and everything from a `DECLARE` on stay one statement, because a cut would change or break them. PostgreSQL's `BEGIN ATOMIC … END` body and SQLite's `CREATE TRIGGER` also stay whole.
 - **`@@ROWCOUNT`:** on a read-only tool it is always 1 after a `;`, because the escape check (FR-4.1) runs in between. On a tool that may write it is right.
 - Returns one result entry per statement: `columns`, `rows`, `count` (rows returned or affected), and `truncated`.
 - PostgreSQL `COPY` from `STDIN` or to `STDOUT` is an `EXECUTION_ERROR`: there is no stream to the client.
@@ -313,6 +315,7 @@ That is for tables and views; a view's `row_count` is `null`. The others:
 - `schema` has no `schema` field. Schemas, procedures and functions add only `comment`.
 - `column` and `index` also have `table`. From `summary` on they add the fields listed above for one column or index.
 - On PostgreSQL, objects that belong to an extension are left out. A table never analyzed has `row_count` `null`. An identity column says so in `default`. An index on an expression shows the expression in `columns`.
+- On SQLite there is one schema, `main`, with no procedures or functions. The column that is the row's own number has the type `INTEGER PRIMARY KEY`, since no index shows that it is the key.
 - The envelope is `{source_id, objects, count, truncated}`, with `truncated_reason` `limit` or `size`.
 
 | Engine | Catalogs | Comments | Row-count estimate |
@@ -400,7 +403,7 @@ Rules for `analyze = true`:
   - Allowed per engine:
     - SQL Server: `sp_columns` and the built-in `sp_help…` procedures, **by exact name** and with plain arguments only. A pattern is not enough: anyone can create a procedure called `sp_help_mine`.
     - PostgreSQL: `SHOW`, `TABLE`, `EXPLAIN` (without `ANALYZE`). On SQL Server, `EXPLAIN` alone would call a procedure of that name.
-    - SQLite: an allow-list of read-only `PRAGMA`s.
+    - SQLite: an allow-list of read-only `PRAGMA`s, without a value unless it names what to look up (`table_info(t)`), and `EXPLAIN` of a query or a write, which runs nothing.
   - Rejected:
     - `SELECT … INTO`, `EXEC`/`CALL` (except allow-listed system procedures), and session `SET` statements that change read-only state.
     - `COPY … FROM`, `ATTACH`, `VACUUM`.
@@ -408,6 +411,8 @@ Rules for `analyze = true`:
     - SQL Server: `OPENROWSET`, `OPENQUERY`, `OPENDATASOURCE`, `NEXT VALUE FOR`.
     - PostgreSQL: calls to functions that act outside the transaction or run SQL held in a string (`set_config`, `pg_terminate_backend`, `dblink…`, `lo_export`, `nextval`, `query_to_xml`, `ts_stat`, `pg_copy_…_replication_slot`…). This list is best effort. Names written as `U&"…"` are refused, since their escapes could spell any of these.
     - PostgreSQL: in a statement with `WITH`, a column called `insert`, `update`, `delete` or `merge` needs quotes when a word follows it.
+    - SQLite: `load_extension()`, `fts3_tokenizer()`.
+  - **SQLite, on every tool, read-only or not:** `PRAGMA hard_heap_limit`, `soft_heap_limit`, `temp_store_directory` and `data_store_directory` change the whole MeowQuery process, and the first can make every later call fail. SQL with a NUL character hangs the driver. Both give `VALIDATION_ERROR`.
   - **T-SQL needs no `;` between statements** (`SELECT 1 DELETE t` is two), so a refused reserved word is refused wherever it stands outside quotes, strings and comments. A number that runs into a word (`1INSERT`) gives `VALIDATION_ERROR`.
 - **Layer 2, engine enforcement:**
 
@@ -415,7 +420,7 @@ Rules for `analyze = true`:
 |---|---|---|
 | PostgreSQL | `BEGIN TRANSACTION READ ONLY` … `ROLLBACK` around each statement, so that nothing a statement does to its transaction reaches the next one. The server takes one statement at a time (extended protocol) | Strong |
 | SQL Server | Explicit transaction that is always rolled back. `CURRENT_TRANSACTION_ID()` and `@@TRANCOUNT` are read on the same connection before and after the user's batch, to detect SQL that left the transaction (see "Escape check" below) **[Proposal]** | Weaker. A `COMMIT` or `ROLLBACK` inside the user's SQL ends the transaction, and what follows is saved. `DBCC FREEPROCCACHE`/`DROPCLEANBUFFERS` and `CHECKPOINT` act outside it. Identity values stay used. `ApplicationIntent=ReadOnly` does nothing without an availability group. **Layer 1 is the primary defense**: it rejects transaction control, `EXEC`/`sp_executesql` and everything off the allow-list (spike S2, `docs/spikes/s2-sqlserver-readonly.md`) |
-| SQLite | Separate connection with `Mode=ReadOnly` + `PRAGMA query_only = ON` | Strong |
+| SQLite | Separate connection with `Mode=ReadOnly` + `PRAGMA query_only = ON`, and no attached databases (`SQLITE_LIMIT_ATTACHED` 0), which also stops `VACUUM INTO` (spike S6). A `:memory:` database has only the last two | Strong |
 
 - **Escape check on SQL Server [Proposal]**, after each statement, so that nothing more runs after an escape, and before the rollback. It detects an escape after the fact and does not prevent one:
 
@@ -439,6 +444,7 @@ Rules for `analyze = true`:
 **FR-4.3 Timeouts.**
 - `QueryTimeout` defaults to **40 s** **[Decision D-5]**. It is enforced through a `CancellationToken` that cancels the running command (`DbCommand.CommandTimeout` counts per command, so it is turned off), and on PostgreSQL also with `statement_timeout`, 1 s longer, set for the session at the start of the call. That one is for when MeowQuery is gone and can no longer cancel.
 - It covers the whole call, not each statement.
+- On SQLite a lock held by another program is waited for within the same limit. Inside a `BEGIN` it is an error after 1 s, since both programs could be waiting for each other.
 - `ConnectionTimeout` defaults to 15 s **[Assumption A-4]**.
 - On timeout, MeowQuery cancels the command, discards the connection and returns `TIMEOUT`.
 
@@ -587,7 +593,7 @@ In this example:
 | `--readonly` | `MEOWQUERY_READONLY` | `false` | Force all tools read-only |
 | `--max-rows <n>` | `MEOWQUERY_MAX_ROWS` | `400` | Default row cap (`0` = unlimited) |
 | `--query-timeout <s>` | `MEOWQUERY_QUERY_TIMEOUT` | `40` | Default query timeout |
-| `--demo` | – | `false` | Bundled SQLite sample DB |
+| `--demo` | – | `false` | Bundled SQLite sample DB, read-only. Not with `--config`, `--dsn` or `--id` |
 | `--validate` | – | – | Validate config and connectivity, then exit: 0 when all is well, 1 when a source can't be reached, 2 for a config error |
 | `--log-level <level>` | `MEOWQUERY_LOG_LEVEL` | `Information` | stderr log level |
 | `--version`, `-v` | – | – | Print version |
@@ -599,10 +605,10 @@ In this example:
 
 ### FR-8 Demo Mode — v1.0
 
-`--demo` starts a bundled SQLite sample database with no other configuration. The sample has about 10 tables (employees, customers, orders) with **fake** PII, and `pii` masking is enabled so it can be demonstrated.
+`--demo` starts a bundled SQLite sample database with no other configuration. The sample has about 10 tables (employees, customers, orders) with **fake** PII, and `pii` masking is enabled so it can be demonstrated. It is built in memory at its first use from `demo/demo.sql`, a script inside the package, so it leaves no file behind. Its tools are read-only, and sources in the environment are ignored.
 
 **AC**
-- [ ] `meowquery --demo` works with the .NET tool installed from a local feed (M5). `dnx MeowQuery --demo` and the self-contained binary are checked when they ship (§5.1).
+- [x] `meowquery --demo` works with the .NET tool installed from a local feed (M5). `dnx MeowQuery --demo` and the self-contained binary are checked when they ship (§5.1).
 
 ---
 
@@ -688,12 +694,13 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 
 **FR-10.4 Application (v1.0, best-effort).**
 - Masking is applied to `execute_sql` result sets after fetch and before serialization.
-- Columns are resolved to their table where the engine can say it (spike S4). SQL Server: `sys.dm_exec_describe_first_result_set`, asked before the statement, which names both a view and the table behind it. PostgreSQL: the table and column ids that come with the result, with names kept for at most a minute; a view is named as itself. If that lookup fails, the column is masked whole.
+- Columns are resolved to their table where the engine can say it (spike S4). SQL Server: `sys.dm_exec_describe_first_result_set`, asked before the statement, which names both a view and the table behind it. PostgreSQL: the table and column ids that come with the result, with names kept for at most a minute; a view is named as itself. If that lookup fails, the column is masked whole. SQLite: `sqlite3_column_table_name` and `_origin_name`, which name the table behind a view but not the view, so when the SQL names a view, rules match by the column's name too.
 - Otherwise, and for temporary tables and PostgreSQL's views, rules match by the column's name. A rule with `*` as its column then counts only if its schema and table are `*` too, or it would mask every expression.
 - The most specific rule has the most parts without `*`, then the most other characters, then comes first in the config.
 - `search_objects` at `full` detail marks matching columns `masked: true`.
 - **Known v1.0 limitations:**
   - Expressions bypass masking, e.g. `UPPER(email)`, `email + ''`, `CAST(...)`. So do predicates used for inference, such as `WHERE email LIKE 'a%'`.
+  - On SQLite a `UNION` is matched by its first `SELECT` only.
   - `UNION`, and on SQL Server the second and later result sets of one statement, match by the name in the result only.
   - DB error messages are not redacted.
   - These limitations are why the release gate in §5.3 exists.
@@ -724,7 +731,7 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 - [ ] Each strategy produces the specified output. `hash` gives the same result across calls and restarts.
 - [ ] `Exclude[]` entries are never masked by the preset.
 - [ ] Masked values never appear in the audit log or stderr logs.
-- [ ] Masking adds ≤ 10% latency on a 1,000-row × 20-column result, SQL Server excepted (D-26). (PostgreSQL: met. SQL Server: about 1.3 ms more, for asking where the columns come from, which is 23% of a 6 ms call to a local container. Numbers in `plan.md` M3.1.)
+- [ ] Masking adds ≤ 10% latency on a 1,000-row × 20-column result, SQL Server excepted (D-26). (PostgreSQL and SQLite: met. SQL Server: about 1.3 ms more, for asking where the columns come from, which is 23% of a 6 ms call to a local container. Numbers in `plan.md` M3.1.)
 
 **AC — v1.1**
 - [ ] In strict mode, a bypass corpus of ≥ 50 patterns per engine is blocked or masked.

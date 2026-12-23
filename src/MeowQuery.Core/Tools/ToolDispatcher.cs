@@ -8,17 +8,17 @@ using MeowQuery.Core.Sql;
 namespace MeowQuery.Core.Tools;
 
 /// <summary>From a tool call to its source's connector: checks the arguments, then the SQL (layer 1), then runs it.</summary>
-/// <param name="connect">Makes a source's connector, once, at its first call. Null: the engine isn't built yet.</param>
-public sealed class ToolDispatcher(MeowQueryConfig config, Func<SourceConfig, IDbConnector?> connect)
+/// <param name="connect">Makes a source's connector, once, at its first call.</param>
+public sealed class ToolDispatcher(MeowQueryConfig config, Func<SourceConfig, IDbConnector> connect)
 {
     private readonly MaskingEngine? _masking = MaskingEngine.For(config.Masking);
 
-    private readonly Dictionary<string, Lazy<IDbConnector?>> _connectors =
-        config.Sources.ToDictionary(s => s.Id, s => new Lazy<IDbConnector?>(() => connect(s)));
+    private readonly Dictionary<string, Lazy<IDbConnector>> _connectors =
+        config.Sources.ToDictionary(s => s.Id, s => new Lazy<IDbConnector>(() => connect(s)));
 
     public async Task<ToolResponse> CallAsync(ToolDefinition tool, IDictionary<string, JsonElement> arguments, CancellationToken ct)
     {
-        var connector = Connector(tool.Source.Id) ?? throw new ToolException(ErrorCodes.Internal, NotBuilt(tool.Source));
+        var connector = Connector(tool.Source.Id);
         if (tool.Kind == ToolKind.SearchObjects)
         {
             var search = SearchRequest.From(arguments);
@@ -51,7 +51,5 @@ public sealed class ToolDispatcher(MeowQueryConfig config, Func<SourceConfig, ID
             : throw new ToolException(ErrorCodes.Validation, "'sql' is required and must be a string.");
     }
 
-    public IDbConnector? Connector(string sourceId) => _connectors[sourceId].Value;
-
-    public static string NotBuilt(SourceConfig source) => $"{source.Engine.Name()} sources are not built yet.";
+    public IDbConnector Connector(string sourceId) => _connectors[sourceId].Value;
 }

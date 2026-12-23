@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 namespace MeowQuery.Core.Configuration;
 
 /// <param name="ConfigPath">The JSON file, or null with <paramref name="Dsn"/>.</param>
+/// <param name="Demo">The sample database is the only source (FR-8).</param>
 /// <param name="Environment">Every environment variable, for <c>${VAR}</c> and <c>MEOWQUERY__Section__Key</c>.</param>
 public sealed record ConfigInput(
     IReadOnlyDictionary<string, string> Environment,
@@ -13,7 +14,8 @@ public sealed record ConfigInput(
     int? MaxRows = null,
     int? QueryTimeout = null,
     bool IsWindows = true,
-    string? WorkingDirectory = null);
+    string? WorkingDirectory = null,
+    bool Demo = false);
 
 /// <summary><see cref="Config"/> is null when there is any error.</summary>
 public sealed record ConfigResult(MeowQueryConfig? Config, IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings)
@@ -43,7 +45,7 @@ public static class ConfigLoader
                 builder.AddJsonStream(new MemoryStream(File.ReadAllBytes(full)));
             }
             builder.AddInMemoryCollection(input.Environment
-                .Where(e => e.Key.StartsWith(EnvPrefix, StringComparison.OrdinalIgnoreCase))
+                .Where(e => e.Key.StartsWith(EnvPrefix, StringComparison.OrdinalIgnoreCase) && !(input.Demo && IsOfSources(e.Key[EnvPrefix.Length..])))
                 .Select(e => KeyValuePair.Create(e.Key[EnvPrefix.Length..].Replace("__", ":", StringComparison.Ordinal), (string?)e.Value)));
             builder.AddInMemoryCollection(FromFlags(input));
             root = builder.Build();
@@ -77,8 +79,19 @@ public static class ConfigLoader
         return new ConfigResult(errors.Count == 0 ? config : null, errors, warnings) { Audit = auditIsRight ? audit : null };
     }
 
+    private static bool IsOfSources(string key) =>
+        key.StartsWith("Sources__", StringComparison.OrdinalIgnoreCase) || key.StartsWith("Tools__", StringComparison.OrdinalIgnoreCase);
+
     private static IEnumerable<KeyValuePair<string, string?>> FromFlags(ConfigInput input)
     {
+        if (input.Demo)
+        {
+            yield return new("Sources:0:Id", "demo");
+            yield return new("Sources:0:Dsn", "sqlite:///:memory:");
+            yield return new("Sources:0:Description", "Sample shop, all made up.");
+            yield return new("Masking:Enabled", "true");
+            yield return new("Masking:Presets:0", "pii");
+        }
         if (input.Dsn is not null)
         {
             yield return new("Sources:0:Id", input.Id ?? "default");
