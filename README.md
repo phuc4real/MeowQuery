@@ -8,16 +8,17 @@ A local MCP server (stdio) that lets a coding agent read a database's schema, ru
 
 ## Quick start
 
-Needs the .NET 10 SDK.
+Needs the .NET 10 SDK. Download the `.nupkg` of the [latest release](https://github.com/phuc4real/MeowQuery/releases/latest) into a folder, then:
 
 ```
-dotnet pack src/MeowQuery.Cli -c Release -o out
-dotnet tool install -g MeowQuery --source out
+dotnet tool install -g MeowQuery --source <folder>
 ```
+
+Don't leave out `-g`: without it the tool goes into the current repository's manifest, and there is no `meowquery.exe` to point a client at.
 
 `meowquery --demo` serves a small sample shop, made up and in memory, read-only and with masking on: `claude mcp add meow-demo -- C:\Users\me\.dotnet\tools\meowquery.exe --demo`.
 
-To replace an installed one, stop whatever runs it and run `dotnet tool uninstall -g MeowQuery` first: if the version is the same, `dotnet tool update` keeps the old one.
+To update, stop whatever runs it, download the new package and run `dotnet tool update -g MeowQuery --version <version> --source <folder>`. `meowquery --version` shows what is installed.
 
 Write a config file, for example `C:\Users\me\.meowquery\app.json`. The password comes from an environment variable:
 
@@ -79,6 +80,17 @@ Each source gets three tools, or only those listed for it in `Tools`. With sever
 
 SQL is split into statements at each `;`. On SQL Server everything from a `DECLARE` on stays one statement, so that the variables live. On a read-only tool `@@ROWCOUNT` is always 1 after a `;`, because MeowQuery checks the transaction after each statement.
 
+A failed call has `"success": false`, a message and one of these codes:
+
+| Code | Meaning |
+|---|---|
+| `VALIDATION_ERROR` | A wrong argument, or SQL that the tool doesn't take, such as a `GO` line |
+| `READONLY_VIOLATION` | Not allowed on a read-only tool |
+| `TIMEOUT` | The call took longer than `QueryTimeout` |
+| `SOURCE_UNAVAILABLE` | Can't connect or log in. The next call tries again |
+| `EXECUTION_ERROR` | The database's own error |
+| `INTERNAL_ERROR` | Anything else. The log on stderr names it |
+
 ## Security
 
 - **Read-only is a guardrail, not a permission boundary.** `ReadOnly` or `--readonly` refuses SQL that isn't known to be a read, and runs the rest in a transaction that is rolled back (SQL Server) or `READ ONLY` (PostgreSQL), or on a connection that can't write (SQLite). Use a login that can only read wherever it matters.
@@ -95,7 +107,7 @@ SQL is split into statements at each `;`. On SQL Server everything from a `DECLA
 
 ### Windows authentication (SQL Server)
 
-- **`integrated`** connects as the Windows user that runs MeowQuery: `sqlserver://host/database?authentication=integrated`. Prefer it on a machine in the domain: it can use Kerberos.
+- **`integrated`** connects as the Windows user that runs MeowQuery: `sqlserver://host/database?authentication=integrated`. Prefer it on a machine in the domain: it can use Kerberos. On Linux it needs a Kerberos ticket (`kinit`), and the server's full name as the host. The audit log names the system's user there, not the ticket's.
 - **`ntlm`** connects with a domain account from a Windows machine outside the domain, as `runas /netonly` does. Windows only:
 
   ```json
@@ -184,7 +196,23 @@ A source has an `Id` (at most 24 lower-case letters and digits, with single `_` 
 
 `meowquery --help` lists the flags. `--dsn` with `--id` replaces the config file for one source; put a DSN that holds a password in `MEOWQUERY_DSN` instead, since other programs can see the arguments. The log goes to stderr and has no SQL or data in it.
 
+## Supported databases
+
+| | Supported | Tested on |
+|---|---|---|
+| SQL Server | 2016 or later, Azure SQL | 2022, and LocalDB 2025 |
+| PostgreSQL | 13 or later | 13 and 17 |
+| SQLite | the version in the package, 3.x files | local files, WAL mode included |
+
+Not supported: PgBouncer in transaction mode, since a call's settings belong to its session, and encrypted SQLite files. Not tested: `integrated` on a Windows machine in a domain, client certificates, managed PostgreSQL.
+
 ## Development
+
+To install your own build, pack it and use `out` as the folder. If its version is the one installed, run `dotnet tool uninstall -g MeowQuery` first, because an update would keep the old one.
+
+```
+dotnet pack src/MeowQuery.Cli -c Release -o out
+```
 
 The integration tests need Docker. The projects run one at a time, because one of them measures the start-up time.
 
@@ -194,4 +222,4 @@ dotnet test --solution MeowQuery.slnx -c Release --max-parallel-test-modules 1
 dotnet run --project src/MeowQuery.Cli -- --help
 ```
 
-License: MIT.
+License: MIT. The package also carries other projects' libraries under their own licenses, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

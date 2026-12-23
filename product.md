@@ -8,8 +8,8 @@
 | Databases | SQL Server, PostgreSQL, SQLite |
 | Transport | stdio (local only) |
 | License | MIT |
-| Status | **Final — v1.0 (approved for build)** |
-| Date | 2026-12-21 |
+| Status | **v1.0 built**: M1 to M5 done. v1.1 not started |
+| Date | 2026-12-21, last changed 2026-12-23 |
 
 **Revision history**
 | Version | Change |
@@ -33,6 +33,7 @@
 | v1.0.12 | Settled while building M4 (FR-1.6, spike S5): SqlClient's pool can't tell two `ntlm` sources apart by itself, so each has its own connection string; no reconnect inside a command; after a login the domain refused, no new try for 5 minutes, against account lockout |
 | v1.0.13 | Settled while building M5 (SQLite, `--demo`; spike S6): no attached databases on a read-only tool, since `VACUUM INTO` writes a file even there; pragmas that change the whole process are refused on every tool; SQL with a NUL is refused (FR-4.1); locks and the time limit (FR-4.3); how columns are followed, views included (FR-10.4); a missing file (FR-1.4); the demo database is built in memory from `demo/demo.sql` (FR-8) |
 | v1.0.14 | SQLite files tried in WAL mode, at 2 GB, over a network path and after a write that was cut off (FR-1.4): what a read-only tool says when a journal or a WAL file stops it; WAL over a network path is not supported |
+| v1.0.15 | Brought in line with what is built, before 1.0.3: the v1.0 AC are ticked, except `integrated` on a Windows machine in a domain, which was not tried; the package carries the license texts of its libraries (§8); solution layout (§9.1), test tools (§10), roadmap (§12); secrets come from the environment only (§8) |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -260,11 +261,12 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 **FR-1.7 Conflict detection.** If a DSN and discrete fields disagree, startup fails and the error names both values, with passwords redacted.
 
 **AC**
-- [ ] Each engine connects via DSN, raw connection string, or discrete fields.
-- [ ] SQL Server connects with `integrated` on a domain-joined Windows host, and with `ntlm` from a **non-domain-joined** Windows machine. `SELECT SUSER_SNAME()` returns the configured `DOMAIN\user`.
-- [ ] `ntlm` on Linux/macOS, or with missing credentials, fails startup with a clear message. A wrong password returns `SOURCE_UNAVAILABLE` and no password appears in any output.
-- [ ] PostgreSQL honours all four `sslmode` values.
-- [ ] With an unreachable source, startup still succeeds and `tools/list` works. Calls to that source return `SOURCE_UNAVAILABLE` with the source id, the reason and a redacted DSN. `--validate` reports it and exits non-zero.
+- [x] Each engine connects via DSN, raw connection string, or discrete fields.
+- [ ] SQL Server connects with `integrated` on a domain-joined Windows host. (Not tried on Windows: no such machine. It works on a LocalDB instance, and through Kerberos from a Linux container in a test domain: `plan.md` 1.0.3.)
+- [x] SQL Server connects with `ntlm` from a **non-domain-joined** Windows machine. `SELECT SUSER_SNAME()` returns the configured `DOMAIN\user`.
+- [x] `ntlm` on Linux/macOS, or with missing credentials, fails startup with a clear message. A wrong password returns `SOURCE_UNAVAILABLE` and no password appears in any output.
+- [x] PostgreSQL honours all four `sslmode` values.
+- [x] With an unreachable source, startup still succeeds and `tools/list` works. Calls to that source return `SOURCE_UNAVAILABLE` with the source id, the reason and a redacted DSN. `--validate` reports it and exits non-zero.
 
 ---
 
@@ -366,12 +368,12 @@ Rules for `analyze = true`:
 - A description may name the engine and the source's `Description`, which helps hosts that search tools. The source `Description` is cut to its first 200 characters there, so a long one can't break the token budget (G2).
 
 **AC**
-- [ ] With no `Tools` entries, `tools/list` returns exactly 3 tools per source, and the definitions total ≤ 400 tokens for one source.
-- [ ] `search_objects` returns consistent shapes across all 3 engines for each `object_type` and `detail_level`.
-- [ ] `execute_sql` returns one result entry per statement in a batch. A `GO` line returns `VALIDATION_ERROR` and executes nothing (v1.0).
-- [ ] `explain_sql` with `analyze = false` never executes the query (checked by row counts before and after).
-- [ ] `analyze = true` returns runtime statistics: SQL Server XML with actual rows, PostgreSQL JSON with `Actual Rows`, SQLite `elapsed_ms` and `rows`. Data is unchanged after `UPDATE`/`DELETE` on all 3 engines.
-- [ ] `analyze = true` on a read-only tool returns `READONLY_VIOLATION`.
+- [x] With no `Tools` entries, `tools/list` returns exactly 3 tools per source, and the definitions total ≤ 400 tokens for one source.
+- [x] `search_objects` returns consistent shapes across all 3 engines for each `object_type` and `detail_level`.
+- [x] `execute_sql` returns one result entry per statement in a batch. A `GO` line returns `VALIDATION_ERROR` and executes nothing (v1.0).
+- [x] `explain_sql` with `analyze = false` never executes the query (checked by row counts before and after).
+- [x] `analyze = true` returns runtime statistics: SQL Server XML with actual rows, PostgreSQL JSON with `Actual Rows`, SQLite `elapsed_ms` and `rows`. Data is unchanged after `UPDATE`/`DELETE` on all 3 engines.
+- [x] `analyze = true` on a read-only tool returns `READONLY_VIOLATION`.
 
 ---
 
@@ -462,10 +464,10 @@ Rules for `analyze = true`:
 - A value the driver can't read becomes `<unreadable: type>` and doesn't fail the query. A database's error message is shortened like a cell.
 
 **AC**
-- [ ] A read-only corpus of ≥ 200 write and bypass attempts per engine yields zero successful writes. It includes comment-hidden DML, data-modifying CTEs, `SELECT INTO`, stacked statements, and case/unicode tricks.
-- [ ] With defaults, a 1,000-row query returns 400 rows and `truncated: true`. `truncated` is `true` only when rows were actually dropped.
-- [ ] A 400-row × 50-column result stays under 80,000 characters with `truncated_reason: "size"`, and the output is valid JSON.
-- [ ] With defaults, a query sleeping 60 s returns `TIMEOUT` after about 40 s.
+- [x] A read-only corpus of ≥ 200 write and bypass attempts per engine yields zero successful writes. It includes comment-hidden DML, data-modifying CTEs, `SELECT INTO`, stacked statements, and case/unicode tricks.
+- [x] With defaults, a 1,000-row query returns 400 rows and `truncated: true`. `truncated` is `true` only when rows were actually dropped.
+- [x] A 400-row × 50-column result stays under 80,000 characters with `truncated_reason: "size"`, and the output is valid JSON.
+- [x] With defaults, a query sleeping 60 s returns `TIMEOUT` after about 40 s.
 
 ---
 
@@ -559,8 +561,8 @@ In this example:
 - `shared_sql` is read-only, so it gets estimated plans only.
 
 **AC**
-- [ ] The example loads with zero errors when the referenced env vars are set. An unset `${VAR}` without a default fails startup and names the variable.
-- [ ] An env override (e.g. `MEOWQUERY__Defaults__QueryTimeout=5`) takes effect.
+- [x] The example loads with zero errors when the referenced env vars are set. An unset `${VAR}` without a default fails startup and names the variable.
+- [x] An env override (e.g. `MEOWQUERY__Defaults__QueryTimeout=5`) takes effect.
 
 ---
 
@@ -580,9 +582,9 @@ In this example:
 - Ctrl+C and SIGTERM take the same path.
 
 **AC**
-- [ ] Works with Claude Code, directly and through MeowHub. Client setup snippets are in the README. Cursor and VS Code (Copilot agent mode) are checked when the team pilot starts (§5.1).
-- [ ] An automated test confirms that nothing but protocol messages is written to stdout, including during startup errors.
-- [ ] Closing stdin during a running 30 s query ends the process with exit code 0 in under 1 s, and the audit file holds the call.
+- [x] Works with Claude Code, directly and through MeowHub. Client setup snippets are in the README. Cursor and VS Code (Copilot agent mode) are checked when the team pilot starts (§5.1).
+- [x] An automated test confirms that nothing but protocol messages is written to stdout, including during startup errors.
+- [x] Closing stdin during a running 30 s query ends the process with exit code 0 in under 1 s, and the audit file holds the call.
 
 ---
 
@@ -602,7 +604,7 @@ In this example:
 | `--version`, `-v` | – | – | Print version |
 
 **AC**
-- [ ] `--help` lists all flags. `--validate` exits non-zero on any error.
+- [x] `--help` lists all flags. `--validate` exits non-zero on any error.
 
 ---
 
@@ -653,8 +655,8 @@ In this example:
 - Passwords and connection-string secrets are always redacted.
 
 **AC**
-- [ ] Every failure path returns one of these codes.
-- [ ] No password appears in any log, even at `Trace` level (grep test).
+- [x] Every failure path returns one of these codes.
+- [x] No password appears in any log, even at `Trace` level (grep test).
 
 ---
 
@@ -730,11 +732,11 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 - Precedence: rules, then classification, then preset.
 
 **AC — v1.0**
-- [ ] With `Presets: ["pii"]`, every column in a PII fixture schema (one per category, all 3 engines) is masked in `execute_sql` output. Non-PII fixtures (`Products.Name`, `Orders.Total`) are not.
-- [ ] Each strategy produces the specified output. `hash` gives the same result across calls and restarts.
-- [ ] `Exclude[]` entries are never masked by the preset.
-- [ ] Masked values never appear in the audit log or stderr logs.
-- [ ] Masking adds ≤ 10% latency on a 1,000-row × 20-column result, SQL Server excepted (D-26). (PostgreSQL and SQLite: met. SQL Server: about 1.3 ms more, for asking where the columns come from, which is 23% of a 6 ms call to a local container. Numbers in `plan.md` M3.1.)
+- [x] With `Presets: ["pii"]`, every column in a PII fixture schema (one per category, all 3 engines) is masked in `execute_sql` output. Non-PII fixtures (`Products.Name`, `Orders.Total`) are not.
+- [x] Each strategy produces the specified output. `hash` gives the same result across calls and restarts.
+- [x] `Exclude[]` entries are never masked by the preset.
+- [x] Masked values never appear in the audit log or stderr logs.
+- [x] Masking adds ≤ 10% latency on a 1,000-row × 20-column result, SQL Server excepted (D-26). (PostgreSQL and SQLite: met. SQL Server: about 1.3 ms more, for asking where the columns come from, which is 23% of a 6 ms call to a local container. Numbers in `plan.md` M3.1.)
 
 **AC — v1.1**
 - [ ] In strict mode, a bypass corpus of ≥ 50 patterns per engine is blocked or masked.
@@ -805,10 +807,10 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 - Custom-tool `parameters`, redacted by default.
 
 **AC — v1.0**
-- [ ] N tool calls produce exactly N `tool_call` events, covering success, error and blocked outcomes.
-- [ ] No passwords or masked values appear in audit output (automated test).
-- [ ] Rotation by day and by size works, and retention deletes old files.
-- [ ] Audit overhead is ≤ 2 ms p95 per call. An unwritable directory does not block tool calls (fail-open).
+- [x] N tool calls produce exactly N `tool_call` events, covering success, error and blocked outcomes.
+- [x] No passwords or masked values appear in audit output (automated test).
+- [x] Rotation by day and by size works, and retention deletes old files.
+- [x] Audit overhead is ≤ 2 ms p95 per call. An unwritable directory does not block tool calls (fail-open).
 
 ---
 
@@ -858,16 +860,16 @@ On this machine `dnx` is `C:\Program Files\dotnet\dnx.cmd` **[Fact]**, so a `dnx
 | MH-12 | **Protocol.** Built on the MCP C# SDK 2.x (the same line as MeowHub's 2.4.1). Supports `2026-07-28` over stdio, and `2025-11-25` for clients that connect directly. |
 
 **AC**
-- [ ] Added to MeowHub as "Local command (stdio)" with the full-path exe and `--config`, discovery lists the expected tools. After they are enabled, each works from Claude Code through MeowHub.
-- [ ] Discovery succeeds with the database stopped. A call then returns `SOURCE_UNAVAILABLE` with `isError: true`.
-- [ ] Idle stop followed by a new call, with unchanged config, shows **no** upstream changes in MeowHub's Tools tab.
-- [ ] MeowHub's Stop and Exit end MeowQuery by itself. The server log says "Stopped.", not "did not exit within 2 s". The audit file has every call.
-- [ ] With MeowHub's default 30 s timeout, a 45 s query is cancelled on the database side (`pg_stat_activity` / `sys.dm_exec_requests`). With a 60 s tool timeout, MeowQuery's own `TIMEOUT` comes back at about 40 s.
-- [ ] Set up as the README says (only the password in `secretEnv`), a query that returns the user name, the database name and the port comes back unmasked, and the output is valid JSON.
-- [ ] A source `Id` that breaks the FR-2.2 pattern (e.g. `dev.pg`, `a__b`, `_x`) fails startup with a clear message.
-- [ ] A large result is never cut by MeowHub's cap (no "over MeowHub's cap" notice).
-- [ ] A password given through MeowHub `secretEnv` appears in none of MeowQuery's audit file, MeowQuery's stderr, MeowHub's server log, or any result.
-- [ ] An `ntlm` source works when MeowQuery runs under MeowHub (non-elevated, in a Job Object).
+- [x] Added to MeowHub as "Local command (stdio)" with the full-path exe and `--config`, discovery lists the expected tools. After they are enabled, each works from Claude Code through MeowHub.
+- [x] Discovery succeeds with the database stopped. A call then returns `SOURCE_UNAVAILABLE` with `isError: true`.
+- [x] Idle stop followed by a new call, with unchanged config, shows **no** upstream changes in MeowHub's Tools tab.
+- [x] MeowHub's Stop and Exit end MeowQuery by itself. The server log says "Stopped.", not "did not exit within 2 s". The audit file has every call.
+- [x] With MeowHub's default 30 s timeout, a 45 s query is cancelled on the database side (`pg_stat_activity` / `sys.dm_exec_requests`). With a 60 s tool timeout, MeowQuery's own `TIMEOUT` comes back at about 40 s. (The 30 s by the MeowHub host test, the 40 s with the installed tool without MeowHub: `plan.md` M1.5 and M3.3.)
+- [x] Set up as the README says (only the password in `secretEnv`), a query that returns the user name, the database name and the port comes back unmasked, and the output is valid JSON.
+- [x] A source `Id` that breaks the FR-2.2 pattern (e.g. `dev.pg`, `a__b`, `_x`) fails startup with a clear message.
+- [x] A large result is never cut by MeowHub's cap (no "over MeowHub's cap" notice).
+- [x] A password given through MeowHub `secretEnv` appears in none of MeowQuery's audit file, MeowQuery's stderr, MeowHub's server log, or any result.
+- [x] An `ntlm` source works when MeowQuery runs under MeowHub (non-elevated, in a Job Object).
 
 ---
 
@@ -937,14 +939,14 @@ Descriptions are kept short to meet the token budget (G2). The final wording is 
 | Category | Requirement |
 |---|---|
 | **Platform** | .NET 10 LTS **[D-2]**. Windows is the primary platform (the owner's machine). Linux and macOS are supported except for `ntlm`, and checked by the Linux CI job |
-| **License** | MIT **[D-7]**. Dependencies must be MIT-compatible, checked in CI |
+| **License** | MIT **[D-7]**. Dependencies must be MIT-compatible, checked in CI. The package holds their license texts (`THIRD-PARTY-NOTICES.txt`, and .NET's own notices) |
 | **Distribution** | v1.0: a .NET tool package (`meowquery`), portable, installed from a local feed. Not ReadyToRun: that needs a package per platform, which installs a `.cmd` instead of the `.exe` that MeowHub needs. Later, on demand (§5.1): NuGet (`dnx MeowQuery`, `dotnet tool install -g MeowQuery`), self-contained single-file binaries (win-x64, linux-x64, osx-arm64), MCP registry `server.json` entry **[Proposal]** |
 | **Startup** | ≤ 1 s from process start to the `initialize` answer. No database I/O at startup (FR-1.4). Native AOT is not a v1 goal |
 | **Performance** | Tool overhead (excluding DB time) ≤ 10 ms p95 for a 1,000-row result. Rows are streamed and never materialized beyond `MaxRows + 1` |
 | **Token efficiency** | 3 default tools ≤ 400 tokens per source, enforced by a CI gate. Compact row encoding |
 | **Concurrency** | Concurrent tool calls are safe. Per-source pool limits. SQLite writes are serialized |
 | **Statelessness** | No query results are persisted. Only audit files are written to disk |
-| **Security** | No network listener. Secrets via env or user-secrets, never logged. Dependency vulnerability scanning in CI. An SBOM is published with each public release, once there are public releases |
+| **Security** | No network listener. Secrets via environment variables, never logged. Dependency vulnerability scanning in CI. An SBOM is published with each public release, once there are public releases |
 | **Compatibility** | SQL Server 2016+ / Azure SQL; PostgreSQL 13+; SQLite 3.35+ **[A-5]**. Classification masking (v1.1) needs SQL Server 2019+ for `sys.sensitivity_classifications`, with the extended-property fallback on older versions |
 | **Maintainability** | Connector abstraction, so a new engine needs no changes to Core. ≥ 80% line coverage in Core |
 | **Docs** | README quick start, config reference, client setup (Claude Code directly and through MeowHub; Cursor and VS Code with the team pilot), security notes (read-only and masking limits, the §5.3 release gate, NTLM caveats) |
@@ -966,8 +968,10 @@ MeowQuery.slnx
 ├─ tests/
 │  ├─ MeowQuery.Core.Tests/            # Lexer, classifier, masking, config, formatter
 │  ├─ MeowQuery.Integration.Tests/     # Testcontainers (mssql, postgres) + SQLite
-│  └─ MeowQuery.Corpus/                # Read-only (and v1.1 masking) bypass corpora
-└─ demo/                               # Demo SQLite DB + sample config
+│  ├─ MeowQuery.Protocol.Tests/        # The built program over stdio: start, stop, stdout, audit, token budget
+│  └─ corpus/                          # Read-only bypass cases as text, run by the unit and integration tests
+├─ spikes/                             # Throwaway programs behind docs/spikes/, not in the solution
+└─ demo/                               # demo.sql, which builds the --demo database in memory
 ```
 
 ### 9.2 Key abstractions
@@ -1011,10 +1015,10 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | Corpus | ≥ 200 read-only bypass attempts per engine against real engines. v1.1 adds ≥ 50 masking bypasses per engine | Data-driven tests |
 | Integration | All tools on SQL Server and PostgreSQL containers (and SQLite from M5). Timeouts, cancellation, truncation, `analyze` rollback. Locally on Docker (Kiri) on the owner's machine; in CI on the Linux runner **[Decision D-23]** | Testcontainers for .NET |
 | Windows auth (M4) | `integrated` on a domain-joined machine or through the company network. `ntlm` from the owner's non-domain-joined laptop against the company SQL Server | Documented manual test; CI job later **[Proposal]** |
-| Protocol | `initialize`, `tools/list`, `tools/call` over stdio; stdout purity; graceful stop on stdin EOF; `notifications/cancelled` | MCP Inspector, SDK client |
+| Protocol | `initialize`, `tools/list`, `tools/call` over stdio; stdout purity; graceful stop on stdin EOF; `notifications/cancelled` | xUnit, SDK client |
 | MeowHub | FR-12 AC. Automated: an SDK 2.4.x client test that mimics MeowHub's host (own `Process`, stdin close then 2 s grace, 30 s call timeout, definitions identical across restarts). Manual: exit check in a MeowHub Debug build on a scratch data folder | xUnit + MeowHub |
-| Token budget | Token count of `tools/list` in CI; fails if > 400 | Script |
-| Performance | Formatter, masking and audit overhead | BenchmarkDotNet |
+| Token budget | Token count of `tools/list` in CI; fails if > 400 | xUnit |
+| Performance | Formatter, masking and audit overhead | xUnit (masking as an explicit test), results in `plan.md` |
 | Client smoke | Claude Code, directly and through MeowHub. Cursor and VS Code with the team pilot | Release checklist |
 
 ---
@@ -1049,7 +1053,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 
 | Release | Items |
 |---|---|
-| **v1.0 Personal** | §5.1: M1–M3 released, M4 gated, M5 optional |
+| **v1.0 Personal** | §5.1: M1–M3 released as 1.0.0, M4 and M5 as 1.0.2. **Done** |
 | **v1.1 Governance** | §5.2: strict masking, DB classification, error redaction, custom tools, audit extensions, `GO` separator, Entra ID |
 | **Later (on demand)** | `health_check`, SSH tunnel, hot reload, OpenTelemetry, Docker image, NTLM on Linux/macOS, HTTP transport + auth, more engines |
 

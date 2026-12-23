@@ -3,7 +3,7 @@
 > Builds v1.0 of `product.md` (PRD v1.0.12): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). M4 built and used on a company server, version 1.0.1, also through MeowHub: **M4 done** (2026-12-23). **M5 done, v1.0.2 released** (2026-12-23).
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). M4 built and used on a company server, version 1.0.1, also through MeowHub: **M4 done** (2026-12-23). **M5 done, v1.0.2 released** (2026-12-23). 1.0.3 prepared (2026-12-23), see the end of M5.
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -49,7 +49,7 @@
 
 | # | Question | Needed by |
 |---|---|---|
-| Q1 | **M4 gate:** when can the laptop reach the company SQL Server with an AD account (VPN, office network)? And which database there is confirmed to hold no real PII? Not urgent (owner, 2026-12-21). | When M4 starts |
+| Q1 | ~~**M4 gate:** when can the laptop reach the company SQL Server with an AD account (VPN, office network)? And which database there is confirmed to hold no real PII?~~ **Answered (2026-12-23):** reached, and the owner confirmed that the database used holds none. See M4. | When M4 starts |
 | Q2 | ~~**First real use after M1:** which dev database, and roughly how large?~~ **Answered (owner, 2026-12-22):** SQL Server (D-25), a local test database `kiri` on Kiri with fake data (~240k rows) instead of a dev database. See M1.5. | M1.5 |
 
 ## Not in this plan
@@ -299,8 +299,29 @@ Built (2026-12-23). 1,427 tests on Windows (Core 1,084, integration 302, protoco
   - **WAL mode:** reads go on during another program's write and see what is only in the WAL; 20 writes at once; recovers after a kill. The database file stays the same byte for byte on a read-only tool, but an empty `-wal` and a `-shm` can stay next to it.
   - **2 GB, 8 million rows:** a lookup by key or index about 0.1 s or less, a full scan about 10 s, at most 63 MB of memory; time limit, stop and masking as they should be. `analyze` of an `UPDATE` of 1 million rows passed 50 s and took 5 s more to undo. With 100,000 rows: about 4.3 s, against about 3 s in plain SQLite from Python (another build of SQLite).
   - **UNC path to a share of the same machine:** fine in the default mode. In WAL mode a reader over the path missed a row written through the local path, with no error: not supported (README).
-  - **Found:** after a large write is cut off (kill or stop), the journal stays and every read-only tool failed with "attempt to write a readonly database". It now says what to do (FR-1.4), and so does a WAL database whose extra files can't be made. With tests, and the corpus now runs in WAL mode too. Not released yet.
-- **Not tested:** SQLite sources through MeowHub, and a share on another machine.
+  - **Found:** after a large write is cut off (kill or stop), the journal stays and every read-only tool failed with "attempt to write a readonly database". It now says what to do (FR-1.4), and so does a WAL database whose extra files can't be made. With tests, and the corpus now runs in WAL mode too. Goes out with 1.0.3.
+- **Not tested:** a share on another machine. (SQLite behind MeowHub: see 1.0.3.)
+
+### 1.0.3
+
+The SQLite messages above, the license texts of the libraries in the package, and the docs and package metadata brought up to date. No other change to the program.
+
+- [x] **Review before the release** (2026-12-23), on `73ae310`, Windows:
+  - All 1,428 tests pass (Core 1,084, integration 303, protocol 41); the 4 explicit latency tests were not run. No package with a known vulnerability.
+  - **Core line coverage** from its unit tests alone: 89.4% (§8 asks for 80%).
+  - **Formatter overhead** (§8, at most 10 ms p95), 1,000 rows × 20 columns from memory, 500 runs: median 2.8 ms, p95 6.4 ms with the default size cap.
+  - **The three source forms** (DSN, `ConnectionString`, fields) each connect on SQL Server 2022, PostgreSQL 17 and SQLite, with `--validate`.
+  - **Input closed during an endless SQLite query:** code 0 within the second, and the call is in the audit log.
+  - 1.0.2, updated from 0.1.0 with `dotnet tool update`, works through MeowHub on `kiri`.
+- [x] **Licenses:** `THIRD-PARTY-NOTICES.txt` with the texts from each project's own repository, and .NET's notices from its package, are in the tool package.
+- [x] **SQLite as MeowHub hosts it:** the host test (M1.5) now runs on SQLite too. The host gives up after 30 s, the write is stopped and its lock is gone; definitions stay the same; the process ends by itself.
+- [x] **`integrated`** (FR-1.5):
+  - LocalDB (SQL Server 2025) on this machine, all 3 tools, `DELETE` refused.
+  - **A test domain in containers** (Samba AD, SQL Server 2022, a Linux client): without a ticket the call gives `SOURCE_UNAVAILABLE`; after `kinit` all 3 tools work, `auth_scheme` is `KERBEROS` and `SUSER_SNAME()` the domain user. The containers are gone.
+  - **Found:** on Linux the audit's `dbPrincipal` is the system's user, as FR-11.2 says, not the user of the ticket. In the README.
+  - Not tried: a Windows machine in a domain.
+- [ ] SQLite and LocalDB through MeowHub itself, by the owner. The configs are in `%USERPROFILE%\.meowquery\sqlite` and `localdb`.
+- [ ] Commit, CI green, tag `v1.0.3`, GitHub release with the tool package.
 
 ## Requirement map
 

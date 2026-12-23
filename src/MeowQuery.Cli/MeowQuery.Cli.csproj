@@ -9,12 +9,20 @@
     <PackageId>MeowQuery</PackageId>
     <!-- No RuntimeIdentifier: such a package installs a meowquery.cmd, and a host needs an .exe. -->
     <Description>MCP server (stdio) for SQL Server, PostgreSQL and SQLite.</Description>
+    <Authors>Phuc Le</Authors>
+    <PackageProjectUrl>https://github.com/phuc4real/MeowQuery</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/phuc4real/MeowQuery</RepositoryUrl>
+    <PackageTags>mcp;sql;sqlserver;postgresql;sqlite</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
     <None Include="../../README.md" Pack="true" PackagePath="/" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
+    <!-- A new dependency has to be named in it. -->
+    <None Include="../../THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="/" />
+    <None Include="$(PkgMicrosoft_Extensions_Hosting)/THIRD-PARTY-NOTICES.TXT" Pack="true" PackagePath="/DOTNET-THIRD-PARTY-NOTICES.txt" Visible="false" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" GeneratePathProperty="true" />
     <PackageReference Include="ModelContextProtocol" />
     <PackageReference Include="System.CommandLine" />
     <ProjectReference Include="../MeowQuery.Core/MeowQuery.Core.csproj" />
