@@ -346,7 +346,9 @@ The owner's choice of what v1.1 is (PRD v1.1.1, D-27). Custom tools, database cl
   - Tested with a made-up token service and a made-up server that notes the token (`FakeEntraServer`).
 - **Tests** on Windows: Core 1,628, integration 343 (4 more only by hand), protocol 42. No package with a known vulnerability, all licenses allowed.
 - **Package:** 22.5 → 23.5 MB. **Start-up**, 11 runs each, installed tools: 1.0.3 median 320 ms, now 325 ms.
-- **Not tested:** a real Entra tenant or Azure SQL, `entra-service-principal` beyond its connection string, SQL Server older than 2022 with strict masking, and strict masking through MeowHub.
+- **Not tested:** a real Entra tenant or Azure SQL, `entra-service-principal` beyond its connection string, and SQL Server older than 2022 with strict masking.
+- [x] **Strict masking through MeowHub** (v0.4.0, 2026-12-23), with 1.1.0 packed from the `v1.1` branch and installed over 1.0.3, from Claude Code. The configs were left as they were: on SQLite and LocalDB, with masking on and no `Mode`, `UPPER(email)` showed the address with 1.0.3 and gives `MASKING_VIOLATION` now, as do `WHERE email …`, `DISTINCT email` and a plan of such a query. Renamed columns, subqueries, a CTE and a join come masked. `GO` splits, `GO 5` and `DELETE` are refused. On `kiri`, with masking off, nothing changed. The audit files have the calls, from client `MeowHub` for `claude-code`.
+- [x] **Docs:** the README is an overview with a quick start; the details moved to guides in `docs/`.
 - **To know when updating:** a config with masking on becomes strict. `"Mode": "best-effort"` brings the old behaviour back.
 
 ## Requirement map
