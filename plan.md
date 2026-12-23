@@ -240,7 +240,7 @@ Built (2026-12-23).
 ### M3.2: Audit
 
 - [x] **`AuditLogger`** (FR-11, v1.0): one `tool_call` per call (success, error, blocked), plus `startup`, `shutdown`, `config_error`; the FR-11.2 schema, `dbPrincipal` and `endClient` (from `_meta`) included; `SqlText` `full` / `hash-only`; JSONL in `Audit.Directory` or the app-data default; rolling by day and size; retention by file count; a bounded channel (10,000) with one writer that flushes after every event; fail-open with a drop counter and a stderr warning; flushed on graceful stop.
-- Tests: FR-11 v1.0 AC; no masked value and no password in audit or stderr; audit ≤ 2 ms p95 (recorded); the process killed right after a call still has the event on disk.
+- Tests: FR-11 v1.0 AC; no masked value and no password in audit or stderr; audit ≤ 2 ms p95 (recorded); an event is on disk without a stop and outlives a kill. (Until 2026-12-23 the test killed the process right after the answer, which FR-11.3 lets cost the event being written; on CI it sometimes did.)
 
 Built (2026-12-23).
 - **Cost**, p95 of 1,000: a call waits 0.001 ms for the queue; the write takes 0.016 ms on the writer's thread. The limit is 2 ms.
@@ -294,7 +294,7 @@ Built (2026-12-23). 1,427 tests on Windows (Core 1,084, integration 302, protoco
 - **Demo:** 10 tables and a view, made in memory by `demo/demo.sql` instead of a database file in the repository. Tried with the tool installed from a local feed into a folder of its own.
 - **The package grew from 5 to 22 MB**: SQLite's native library for every platform.
 - **Start-up**, 11 runs each in turn on a busy machine: 1.0.1 min 572, median 843 ms; with SQLite min 592, median 898 ms.
-- **Not tested:** the test suites on Linux (only the installed package was tried there, in a container: demo, a write, a read, a refused `DELETE`); SQLite sources through MeowHub, a database in WAL mode, on a network drive, or above a few MB.
+- **Not tested:** SQLite sources through MeowHub, a database in WAL mode, on a network drive, or above a few MB.
 
 ## Requirement map
 

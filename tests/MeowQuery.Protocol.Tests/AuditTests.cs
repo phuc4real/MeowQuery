@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 
 namespace MeowQuery.Protocol.Tests;
@@ -45,11 +46,14 @@ public sealed class AuditTests
         Assert.DoesNotContain("DELETE FROM", stderr);
     }
 
+    /// <summary>The event is written behind the answer, so a kill may still cost the one being written (FR-11.3). It never waits for a
+    /// stop or for more events.</summary>
     [Fact]
-    public async Task An_event_survives_a_kill_right_after_the_call()
+    public async Task An_event_is_written_without_a_stop_and_survives_a_kill()
     {
         using var server = await StartAsync(["--readonly"]);
         await server.AskAsync(Call(21, "execute_sql", """{"sql":"DELETE FROM t"}"""));
+        for (var watch = Stopwatch.StartNew(); !server.Audit().Contains("\"correlationId\":\"21\"") && watch.Elapsed < TimeSpan.FromSeconds(10);) await Task.Delay(10);
         server.Process.Kill();
         await server.Process.WaitForExitAsync();
         Assert.Contains("\"correlationId\":\"21\"", server.Audit());

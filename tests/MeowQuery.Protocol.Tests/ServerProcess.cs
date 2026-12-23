@@ -37,11 +37,21 @@ internal sealed class ServerProcess : IDisposable
     public string Audit()
     {
         if (!Directory.Exists(AuditDirectory)) return "";
-        return string.Concat(Directory.GetFiles(AuditDirectory).Order(StringComparer.Ordinal).Select(path =>
+        return string.Concat(Directory.GetFiles(AuditDirectory).Order(StringComparer.Ordinal).Select(Read));
+
+        static string Read(string path)
         {
-            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
-            return reader.ReadToEnd();
-        }));
+            if (OperatingSystem.IsWindows())
+            {
+                using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+                return reader.ReadToEnd();
+            }
+            // On Unix .NET asks for the lock that the server holds, whatever the share. Other programs don't.
+            using var cat = Process.Start(new ProcessStartInfo("cat", [path]) { RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 })!;
+            var text = cat.StandardOutput.ReadToEnd();
+            cat.WaitForExit();
+            return text;
+        }
     }
 
     public Task SendAsync(string line) => Process.StandardInput.WriteAsync(line + "\n");
