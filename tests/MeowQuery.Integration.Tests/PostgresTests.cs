@@ -213,7 +213,7 @@ public abstract class PostgresTests(PostgresFixture server, ITestOutputHelper ou
     public async Task Npgsql_does_not_cut_the_SQL()
     {
         var config = _db.Config();
-        var request = new ExecuteRequest([new SqlStatement("SELECT 1; SELECT 2", SqlScript.Parse("SELECT 1", SqlDialect.PostgreSql, false)[0].Tokens)], true, 400, 80_000);
+        var request = new ExecuteRequest([new SqlStatement("SELECT 1; SELECT 2", SqlScript.Parse("SELECT 1", SqlDialect.PostgreSql, false)[0].Tokens)], true, 400, 80_000, null);
         var answer = await TestDatabase.AnswerAsync(config, () => new PostgresConnector(config.Sources[0], config.Defaults).ExecuteAsync(request, default));
         Assert.Contains("multiple commands", answer.Error());
     }

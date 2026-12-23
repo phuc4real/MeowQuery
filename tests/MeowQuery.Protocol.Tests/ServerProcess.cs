@@ -22,12 +22,27 @@ internal sealed class ServerProcess : IDisposable
             StandardInputEncoding = utf8, StandardOutputEncoding = utf8, StandardErrorEncoding = utf8,
         };
         foreach (var key in info.Environment.Keys.Where(k => k.StartsWith("MEOWQUERY", StringComparison.OrdinalIgnoreCase)).ToList()) info.Environment.Remove(key);
+        // On, as it is for a user, but never in the user's own audit log.
+        info.Environment["MEOWQUERY__Audit__Directory"] = AuditDirectory;
         foreach (var (key, value) in env) info.Environment[key] = value;
         Process = Process.Start(info)!;
         _stderr = Process.StandardError.ReadToEndAsync();
     }
 
     public Process Process { get; }
+
+    public string AuditDirectory { get; } = Path.Combine(Path.GetTempPath(), "meowquery-tests-" + Guid.NewGuid().ToString("N"));
+
+    /// <summary>What the audit log holds now. The server may still have it open.</summary>
+    public string Audit()
+    {
+        if (!Directory.Exists(AuditDirectory)) return "";
+        return string.Concat(Directory.GetFiles(AuditDirectory).Order(StringComparer.Ordinal).Select(path =>
+        {
+            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            return reader.ReadToEnd();
+        }));
+    }
 
     public Task SendAsync(string line) => Process.StandardInput.WriteAsync(line + "\n");
 
@@ -56,6 +71,15 @@ internal sealed class ServerProcess : IDisposable
     public void Dispose()
     {
         if (!Process.HasExited) Process.Kill(entireProcessTree: true);
+        Process.WaitForExit(5_000);
         Process.Dispose();
+        try
+        {
+            if (Directory.Exists(AuditDirectory)) Directory.Delete(AuditDirectory, recursive: true);
+        }
+        catch (IOException)
+        {
+            // Left in the temporary folder.
+        }
     }
 }

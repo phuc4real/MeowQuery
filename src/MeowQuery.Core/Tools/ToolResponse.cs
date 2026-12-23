@@ -8,9 +8,19 @@ using MeowQuery.Core.Results;
 
 namespace MeowQuery.Core.Tools;
 
+/// <param name="RowsReturned">Of every result set together. Null when the tool returns no rows.</param>
+/// <param name="RowsAffected">Of every statement that says how many. Null when none did.</param>
+public sealed record CallStats(int? RowsReturned, int? RowsAffected, bool Truncated, IReadOnlyList<string> MaskedColumns);
+
 /// <summary>A call's answer: the JSON envelope of FR-9.1, and whether it failed.</summary>
 public sealed record ToolResponse(string Json, bool IsError)
 {
+    /// <summary>For the audit log. Null for an error.</summary>
+    public CallStats? Stats { get; init; }
+
+    /// <summary>Null for a success.</summary>
+    public string? Code { get; init; }
+
     /// <summary>Quotes and non-ASCII text stay readable, which also costs fewer tokens. The result is never put in HTML.</summary>
     internal static readonly JsonWriterOptions Options = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -40,6 +50,6 @@ public sealed record ToolResponse(string Json, bool IsError)
             json.WriteString("code", code);
             json.WriteEndObject();
         }
-        return new ToolResponse(Encoding.UTF8.GetString(buffer.WrittenSpan), true);
+        return new ToolResponse(Encoding.UTF8.GetString(buffer.WrittenSpan), true) { Code = code };
     }
 }

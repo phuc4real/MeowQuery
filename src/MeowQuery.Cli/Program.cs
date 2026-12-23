@@ -1,14 +1,18 @@
 using System.Collections;
 using MeowQuery.Cli;
 using MeowQuery.Core;
+using MeowQuery.Core.Auditing;
 using MeowQuery.Connectors.PostgreSql;
 using MeowQuery.Connectors.SqlServer;
 using MeowQuery.Core.Configuration;
 using MeowQuery.Core.Connectors;
+using MeowQuery.Core.Masking;
 using MeowQuery.Core.Tools;
 using Microsoft.Extensions.Logging;
 
 const int Ok = 0, ConnectionError = 1, ConfigError = 2;
+// The stop has 1 s in all (FR-6), and up to half of it goes to a call that is slow to cancel.
+var auditGrace = TimeSpan.FromMilliseconds(300);
 
 var env = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 // On Windows a parent such as Git Bash can pass two names that differ only in case.
@@ -27,15 +31,19 @@ if (errors.Count > 0) return Fail(errors);
 if (options is null) return handled; // --help or --version
 
 var loaded = ConfigLoader.Load(options.Input);
-if (loaded.Config is not { } config) return Fail(loaded.Errors);
+if (loaded.Config is not { } config) return await RefuseAsync(loaded.Errors, new Redactor([]));
 
 var warnings = loaded.Warnings.ToList();
+if (config.Masking.Enabled) warnings.Add(MaskingEngine.Notice);
 // Nobody may take unmasked rows for masked ones (FR-10.4).
-if (config.Masking.Enabled) return Fail(["Masking.Enabled: masking is not built yet, so results would NOT be masked. Set it to false to start anyway"]);
+var masks = config.Masking.PiiPreset || config.Masking.Rules.Count > 0;
+if (config.Masking.Enabled && !masks) warnings.Add("Masking.Enabled is true, but there are no Rules and no Presets, so nothing is masked");
+if (!config.Masking.Enabled && masks) warnings.Add("Masking has Rules or Presets, but Enabled is not true, so nothing is masked");
 foreach (var source in config.Sources.Where(s => !IsBuilt(s))) warnings.Add($"Source {source.Id}: {ToolDispatcher.NotBuilt(source)} Calls to it fail");
 // The text isn't shown: a part of a password that holds a ';' looks like an unknown key.
 var refused = config.Sources.Where(s => s.ConnectionString is not null && IsBuilt(s) && !Accepts(s)).ToList();
-if (refused.Count > 0) return Fail(refused.Select(s => $"Source {s.Id}: ConnectionString has a key or a value that the driver doesn't accept (its text is not shown, it may hold a password)"));
+if (refused.Count > 0)
+    return await RefuseAsync([.. refused.Select(s => $"Source {s.Id}: ConnectionString has a key or a value that the driver doesn't accept (its text is not shown, it may hold a password)")], new Redactor(config.Sources));
 var dispatcher = new ToolDispatcher(config, Connect);
 
 if (options.Validate)
@@ -60,12 +68,36 @@ if (options.Validate)
 }
 
 var registry = new ToolRegistry(config, options.ReadOnly);
+var audit = Audit(config.Audit, new Redactor(config.Sources));
+audit?.Startup(config.Sources);
 await McpHost.RunAsync(registry, dispatcher.CallAsync, new Redactor(config.Sources), StandardStreams.OpenInput(), StandardStreams.OpenOutput(), options.LogLevel, log =>
 {
     foreach (var warning in warnings) log.LogWarning("{Warning}", warning);
     foreach (var source in config.Sources) log.LogInformation("Source {Id}: {Source}", source.Id, source);
-});
+}, audit);
+if (audit is not null)
+{
+    audit.Shutdown();
+    await audit.CompleteAsync(auditGrace);
+}
 return Ok;
+
+// Not through the host's log, which is gone when the last events are written.
+AuditLogger? Audit(AuditConfig settings, Redactor redactor) => AuditLogger.For(settings, AppInfo.Version, redactor, text =>
+{
+    if (options.LogLevel <= LogLevel.Warning) StandardStreams.Error.WriteLine($"warning: {text}");
+});
+
+async Task<int> RefuseAsync(IReadOnlyList<string> reasons, Redactor redactor)
+{
+    // --validate starts no server, so it leaves no trace.
+    if (!options.Validate && loaded.Audit is { } settings && Audit(settings, redactor) is { } log)
+    {
+        log.ConfigError(reasons);
+        await log.CompleteAsync(auditGrace);
+    }
+    return Fail(reasons);
+}
 
 bool Accepts(SourceConfig source) => source.Engine == DbEngine.SqlServer ? SqlServerConnector.Accepts(source, config.Defaults) : PostgresConnector.Accepts(source, config.Defaults);
 

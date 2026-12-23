@@ -3,6 +3,7 @@ using System.Globalization;
 using MeowQuery.Core;
 using MeowQuery.Core.Configuration;
 using MeowQuery.Core.Connectors;
+using MeowQuery.Core.Masking;
 using MeowQuery.Core.Results;
 using MeowQuery.Core.Sql;
 using MeowQuery.Core.Tools;
@@ -38,7 +39,7 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
     public async Task<ToolResponse> ExecuteAsync(ExecuteRequest request, CancellationToken ct)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
-        var formatter = new ResultFormatter(source.Id, request.MaxRows, request.MaxResponseChars);
+        var formatter = new ResultFormatter(source.Id, request.MaxRows, request.MaxResponseChars, request.Masking);
         connection.InfoMessage += (_, e) => formatter.AddMessage(e.Message);
         // One time limit for the whole call.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -85,8 +86,9 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
             {
                 // Stopping a statement that writes would undo its work. With XACT_ABORT on, stopping a SELECT would undo the
                 // open transaction, and the statements after it would run outside any.
-                var mayStop = reads[done] && (clean || !await InTransactionAsync().ConfigureAwait(false));
-                await RunStatementAsync(connection, null, statement, formatter, mayStop, deadline.Token).ConfigureAwait(false);
+                // Asking changes @@ROWCOUNT, so a statement that may read it isn't asked about, and is read to its end.
+                var mayStop = reads[done] && (clean || (!ReadsRowCount(statement) && !await InTransactionAsync().ConfigureAwait(false)));
+                await RunStatementAsync(connection, null, statement, formatter, mayStop, request.Masking is not null, deadline.Token).ConfigureAwait(false);
                 done++;
             }
             if (clean) return;
@@ -114,7 +116,7 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
                     SqlException? error = null;
                     try
                     {
-                        await RunStatementAsync(connection, transaction, statement, formatter, mayStop: true, deadline.Token).ConfigureAwait(false);
+                        await RunStatementAsync(connection, transaction, statement, formatter, mayStop: true, request.Masking is not null, deadline.Token).ConfigureAwait(false);
                     }
                     catch (SqlException e) when (e.Class < 20 && !Interrupted(e, deadline.Token))
                     {
@@ -244,8 +246,9 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
         _ => "",
     };
 
-    private static async Task RunStatementAsync(SqlConnection connection, SqlTransaction? transaction, SqlStatement statement, ResultFormatter formatter, bool mayStop, CancellationToken ct)
+    private static async Task RunStatementAsync(SqlConnection connection, SqlTransaction? transaction, SqlStatement statement, ResultFormatter formatter, bool mayStop, bool masking, CancellationToken ct)
     {
+        var described = masking ? await OriginsAsync(connection, transaction, statement, ct).ConfigureAwait(false) : null;
         await using var command = new SqlCommand(Batch(statement), connection, transaction) { CommandTimeout = 0 };
         var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         var stopped = false;
@@ -255,8 +258,12 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
             do
             {
                 if (reader.FieldCount == 0) continue;
+                // The description is of the first result set only.
+                var origins = !hasRows && described is not null && Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).SequenceEqual(described.Select(d => d.Name))
+                    ? described.Select(d => d.Origins).ToList()
+                    : null;
                 hasRows = true;
-                if (!await formatter.AddRowsAsync(statement.Text, reader, ct, SqlServerCells.For(reader)).ConfigureAwait(false)) continue;
+                if (!await formatter.AddRowsAsync(statement.Text, reader, ct, SqlServerCells.For(reader), origins).ConfigureAwait(false)) continue;
                 // Rows are left. NextResultAsync reads past them.
                 if (!mayStop) continue;
                 stopped = true;
@@ -278,6 +285,44 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
             }
         }
     }
+
+    /// <summary>Asks the server which table and column each result column shows (spike S4), without touching the user's SQL. It sees
+    /// through aliases, CTEs and subqueries. For a view it is asked twice: mode 1 names the table behind it, mode 2 the view.
+    /// Null when the server can't say, as for SQL that uses a temporary table made in it.</summary>
+    private static async Task<List<(string Name, IReadOnlyList<ColumnOrigin> Origins)>?> OriginsAsync(SqlConnection connection, SqlTransaction? transaction, SqlStatement statement, CancellationToken ct)
+    {
+        // Nothing to describe, and asking would change the @@ROWCOUNT that SELECT @@ROWCOUNT is about to read.
+        if (!statement.Tokens.Any(t => t.Is("FROM") || t.Is("OUTPUT") || t.Is("EXEC") || t.Is("EXECUTE"))) return null;
+        await using var command = new SqlCommand("""
+            SELECT m.mode, d.name, d.source_schema, d.source_table, d.source_column
+            FROM (VALUES (1), (2)) m (mode) CROSS APPLY sys.dm_exec_describe_first_result_set(@sql, NULL, m.mode) d
+            WHERE d.is_hidden = 0 ORDER BY m.mode, d.column_ordinal
+            """, connection, transaction) { CommandTimeout = 0 };
+        command.Parameters.Add("@sql", SqlDbType.NVarChar, -1).Value = Batch(statement);
+        var modes = new List<(string Name, ColumnOrigin? Origin)>[] { [], [] };
+        try
+        {
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            // The user's own SET SHOWPLAN or NOEXEC gives something else.
+            if (reader.FieldCount != 5) return null;
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var table = reader.IsDBNull(3) ? null : reader.GetString(3);
+                modes[reader.GetInt32(0) - 1].Add((reader.IsDBNull(1) ? "" : reader.GetString(1), table is null || reader.IsDBNull(4)
+                    ? null
+                    : new ColumnOrigin(reader.IsDBNull(2) ? "" : reader.GetString(2), table, reader.GetString(4), Exact: table[0] != '#')));
+            }
+        }
+        catch (SqlException e) when (e.Class < 20 && !Interrupted(e, ct))
+        {
+            return null;
+        }
+        if (modes[0].Count == 0 || modes[0].Count != modes[1].Count) return null;
+        return modes[0].Zip(modes[1], (table, view) => (table.Name, (IReadOnlyList<ColumnOrigin>)new[] { table.Origin, view.Origin }.OfType<ColumnOrigin>().Distinct().ToList())).ToList();
+    }
+
+    private static bool ReadsRowCount(SqlStatement statement) =>
+        statement.Text.Contains("@@ROWCOUNT", StringComparison.OrdinalIgnoreCase) || statement.Text.Contains("ROWCOUNT_BIG", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A statement as the server gets it. The split takes its ';' away, and MERGE must end in one (error 10713).</summary>
     private static string Batch(SqlStatement statement) => statement.Text + ";";

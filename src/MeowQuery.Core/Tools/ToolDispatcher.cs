@@ -1,6 +1,7 @@
 using System.Text.Json;
 using MeowQuery.Core.Configuration;
 using MeowQuery.Core.Connectors;
+using MeowQuery.Core.Masking;
 using MeowQuery.Core.Results;
 using MeowQuery.Core.Sql;
 
@@ -10,6 +11,8 @@ namespace MeowQuery.Core.Tools;
 /// <param name="connect">Makes a source's connector, once, at its first call. Null: the engine or its authentication isn't built yet.</param>
 public sealed class ToolDispatcher(MeowQueryConfig config, Func<SourceConfig, IDbConnector?> connect)
 {
+    private readonly MaskingEngine? _masking = MaskingEngine.For(config.Masking);
+
     private readonly Dictionary<string, Lazy<IDbConnector?>> _connectors =
         config.Sources.ToDictionary(s => s.Id, s => new Lazy<IDbConnector?>(() => connect(s)));
 
@@ -19,7 +22,7 @@ public sealed class ToolDispatcher(MeowQueryConfig config, Func<SourceConfig, ID
         if (tool.Kind == ToolKind.SearchObjects)
         {
             var search = SearchRequest.From(arguments);
-            return SearchFormatter.Format(tool.Source.Id, search, await connector.SearchAsync(search, ct).ConfigureAwait(false), config.MaxResponseChars);
+            return SearchFormatter.Format(tool.Source.Id, search, await connector.SearchAsync(search, ct).ConfigureAwait(false), config.MaxResponseChars, _masking);
         }
         var dialect = SqlDialect.For(tool.Source.Engine);
         if (tool.Kind == ToolKind.ExplainSql)
@@ -41,7 +44,7 @@ public sealed class ToolDispatcher(MeowQueryConfig config, Func<SourceConfig, ID
         }
         if (arguments.Keys.FirstOrDefault(k => k != "sql") is { } unknown) throw new ToolException(ErrorCodes.Validation, $"Unknown argument '{unknown}'. Known: sql.");
         var statements = SqlScript.Parse(Sql(), dialect, tool.ReadOnly);
-        return await connector.ExecuteAsync(new ExecuteRequest(statements, tool.ReadOnly, tool.MaxRows, config.MaxResponseChars), ct).ConfigureAwait(false);
+        return await connector.ExecuteAsync(new ExecuteRequest(statements, tool.ReadOnly, tool.MaxRows, config.MaxResponseChars, _masking), ct).ConfigureAwait(false);
 
         string Sql() => arguments.TryGetValue("sql", out var sql) && sql.ValueKind == JsonValueKind.String
             ? sql.GetString()!

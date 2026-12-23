@@ -16,7 +16,11 @@ public sealed record ConfigInput(
     string? WorkingDirectory = null);
 
 /// <summary><see cref="Config"/> is null when there is any error.</summary>
-public sealed record ConfigResult(MeowQueryConfig? Config, IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings);
+public sealed record ConfigResult(MeowQueryConfig? Config, IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings)
+{
+    /// <summary>Where to record the errors. Null when that is not known: the config can't be read, or its Audit section is wrong.</summary>
+    public AuditConfig? Audit { get; init; }
+}
 
 /// <summary>Loads and validates the config (FR-5). Connects to nothing.</summary>
 public static class ConfigLoader
@@ -56,6 +60,9 @@ public static class ConfigLoader
         var suffix = reader.Enum("ToolNameSuffix", Suffixes) ?? ToolNameSuffix.Auto;
         if (suffix == ToolNameSuffix.Never && sources.Count > 1)
             reader.Error("ToolNameSuffix", "'never' needs exactly one source, because two sources would have the same tool names");
+        var before = errors.Count;
+        var audit = ReadAudit(reader.Object("Audit"), baseDirectory, input.IsWindows);
+        var auditIsRight = errors.Count == before;
         var config = new MeowQueryConfig
         {
             Defaults = defaults,
@@ -64,10 +71,10 @@ public static class ConfigLoader
             ToolNameSuffix = suffix,
             MaxResponseChars = reader.Int("MaxResponseChars", 1_000, 10_000_000) ?? 80_000,
             Masking = ReadMasking(reader.Object("Masking"), sources),
-            Audit = ReadAudit(reader.Object("Audit"), baseDirectory, input.IsWindows),
+            Audit = audit,
         };
         reader.RejectUnknown();
-        return new ConfigResult(errors.Count == 0 ? config : null, errors, warnings);
+        return new ConfigResult(errors.Count == 0 ? config : null, errors, warnings) { Audit = auditIsRight ? audit : null };
     }
 
     private static IEnumerable<KeyValuePair<string, string?>> FromFlags(ConfigInput input)

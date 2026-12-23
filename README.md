@@ -1,51 +1,174 @@
 # MeowQuery
 
-A local MCP server (stdio) that lets a coding agent read a database's schema, run queries and see execution plans. C# / .NET 10, for SQL Server and PostgreSQL.
+A local MCP server (stdio) that lets a coding agent read a database's schema, run queries and see execution plans, with read-only guardrails, best-effort masking of personal data, and an audit log. C# / .NET 10, for SQL Server (`sql` authentication) and PostgreSQL 13 or later.
 
-**Status: in development.** `execute_sql`, `search_objects` and `explain_sql` work on SQL Server (`sql` auth) and PostgreSQL 13 or later. Masking and the audit log are not built yet. See `plan.md` for progress and `product.md` for the requirements.
+`product.md` has the requirements, `plan.md` the progress.
 
-Read-only mode (`--readonly`) is a guardrail, not a permission boundary. Use a login that can only read where it matters.
+> **Do not point MeowQuery at a database that holds real personal data.** Masking can be bypassed in v1.0 (see [Masking](#masking)), and results go into the agent's context. When in doubt, assume that a database holds some.
 
-## Execution plans
+## Quick start
 
-`explain_sql` takes one `SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE` or `MERGE` statement. By default it returns the estimated plan, and nothing runs: SQL Server's `SET SHOWPLAN_XML ON` (XML) or PostgreSQL's `EXPLAIN (FORMAT JSON)` (JSON), inside a read-only transaction.
-
-- **SQL Server needs the SHOWPLAN permission:** `GRANT SHOWPLAN TO <user>` in the database.
-- **A plan of a write needs the right to make that write**, on both engines, even though nothing runs. A login that can only read gets plans of `SELECT` only.
-- **`analyze: true`** runs the statement in a transaction that is always rolled back, and returns the actual plan. It is offered only on a tool that is not read-only. Rows are never returned. Not everything is undone: identity and sequence values are used up, and anything a trigger or function does outside the transaction stays.
-
-The integration tests need Docker. The tests run one project at a time, because one of them measures the start-up time.
-
-```
-dotnet build -c Release
-dotnet test --solution MeowQuery.slnx -c Release --max-parallel-test-modules 1
-dotnet run --project src/MeowQuery.Cli -- --help
-```
-
-## Install
+Needs the .NET 10 SDK.
 
 ```
 dotnet pack src/MeowQuery.Cli -c Release -o out
 dotnet tool install -g MeowQuery --source out
 ```
 
-To replace an installed one, stop whatever runs it and run `dotnet tool uninstall -g MeowQuery` first: the version stays the same, so `dotnet tool update` would keep the old one.
+To replace an installed one, stop whatever runs it and run `dotnet tool uninstall -g MeowQuery` first: if the version is the same, `dotnet tool update` keeps the old one.
 
-A config file, for example `meowquery.json`. The password comes from an environment variable:
+Write a config file, for example `C:\Users\me\.meowquery\app.json`. The password comes from an environment variable:
 
 ```json
 {
-  "Masking": { "Enabled": false },
-  "Sources": [{ "Id": "dev", "Dsn": "sqlserver://${DB_USER}:${DB_PASSWORD}@localhost:1433/app?trustServerCertificate=true" }],
+  "Sources": [
+    { "Id": "dev", "Dsn": "sqlserver://app_reader:${DB_PASSWORD}@localhost:1433/app?trustServerCertificate=true" }
+  ],
   "Tools": [
     { "Name": "execute_sql", "Source": "dev", "ReadOnly": true },
-    { "Name": "search_objects", "Source": "dev" }
+    { "Name": "search_objects", "Source": "dev" },
+    { "Name": "explain_sql", "Source": "dev", "ReadOnly": true }
   ]
 }
 ```
 
-Check it with `meowquery --config meowquery.json --validate`. In MeowHub, add a "Local command (stdio)" with the full path of the installed file (`%USERPROFILE%\.dotnet\tools\meowquery.exe`), the arguments `--config <full path>`, and the password as a secret environment variable.
+Check it, with `DB_PASSWORD` set: `meowquery --config <path> --validate`. The exit code is 0 when it is right, 1 when a source can't be reached, 2 when the config is wrong.
 
 If SQL Server listens on `127.0.0.1` only (a container published as `127.0.0.1:1433:1433`, an SSH tunnel), write `127.0.0.1` instead of `localhost`: on Windows its driver gets stuck on the IPv6 address and times out.
+
+## Use with Claude Code
+
+```
+claude mcp add meowquery --env DB_PASSWORD=<password> -- C:\Users\me\.dotnet\tools\meowquery.exe --config C:\Users\me\.meowquery\app.json
+```
+
+Claude Code keeps `--env` values as plain text in its own config.
+
+## Use with MeowHub
+
+Add a "Local command (stdio)":
+
+- **Command:** the full path of the installed file, `%USERPROFILE%\.dotnet\tools\meowquery.exe` written out. Not `dnx`: it is a `.cmd`, and MeowHub refuses some characters in the arguments of those.
+- **Arguments:** `--config` and the **absolute** path of the config file. MeowHub starts it in your user folder. Never put a DSN there.
+- **Secret environment variables:** only the password, and a long random one. MeowHub replaces every secret value in every result, so a short or common one (a user name, a port, a database name) damages the data and can break the JSON. User names, hosts and database names go in the config file. After an import from Claude Code, check which variables are ticked as secret.
+- **Tool timeout:** 60 s for `execute_sql` and `explain_sql`. MeowHub's default is 30 s, and MeowQuery may take 55 s (15 s to connect, 40 s for the query).
+- **Several databases:** one MeowQuery server for each, while they are few (MeowHub runs at most 8 local servers at once). Otherwise one server with several sources and `"ToolNameSuffix": "always"`.
+
+New tools start turned off in MeowHub. Changes to the config that change a tool's definition are held until you approve them:
+
+| Change | In MeowHub |
+|---|---|
+| `ReadOnly` turned off | held: the description and annotations change, and `explain_sql` gains `analyze` |
+| `ReadOnly` turned on | breaking for `explain_sql`, which loses `analyze`; held for `execute_sql` |
+| A source's `Id` or `Description` | held |
+| `ToolNameSuffix`, a second source with `auto`, or an `Id` while names have a suffix | the tools get new names: the old ones are gone, the new ones start turned off |
+| Row limits, timeouts, passwords, masking, audit | none |
+
+## Tools
+
+Each source gets three tools, or only those listed for it in `Tools`. With several sources their names end in `_<Id>`.
+
+- **`execute_sql`** runs one or more statements, and stops at the first error. Results are cut at `MaxRows` rows and `MaxResponseChars` characters.
+- **`search_objects`** finds schemas, tables, views, columns, indexes, procedures and functions, in more or less detail.
+- **`explain_sql`** takes one `SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE` or `MERGE`. By default it returns the estimated plan, and nothing runs: XML from SQL Server, JSON from PostgreSQL.
+  - **SQL Server needs the SHOWPLAN permission:** `GRANT SHOWPLAN TO <user>` in the database.
+  - **A plan of a write needs the right to make that write**, on both engines, even though nothing runs.
+  - **`analyze: true`** runs the statement in a transaction that is always rolled back, and returns the actual plan. Only on a tool that is not read-only. Identity and sequence values are used up all the same, and what a trigger or function does outside the transaction stays.
+
+SQL is split into statements at each `;`. On SQL Server everything from a `DECLARE` on stays one statement, so that the variables live. On a read-only tool `@@ROWCOUNT` is always 1 after a `;`, because MeowQuery checks the transaction after each statement.
+
+## Security
+
+- **Read-only is a guardrail, not a permission boundary.** `ReadOnly` or `--readonly` refuses SQL that isn't known to be a read, and runs the rest in a transaction that is rolled back (SQL Server) or `READ ONLY` (PostgreSQL). Use a login that can only read wherever it matters.
+- **Without `ReadOnly`, the agent can change data.** There is no confirmation in MeowQuery.
+- **Passwords** come from `${VAR}`. They are replaced by `***` in MeowQuery's messages, log and audit log.
+- **Windows authentication** (`integrated`, `ntlm`) and SQLite are not built yet: calls to such a source fail.
+
+### Masking
+
+Off by default. This turns it on for the columns that the `pii` preset knows, and for those you name:
+
+```json
+"Masking": {
+  "Enabled": true,
+  "Presets": ["pii"],
+  "HashSalt": "${MASKING_SALT}",
+  "Rules": [
+    { "Match": "dev.dbo.Customers.Notes", "Strategy": "full" },
+    { "Match": "*.*.*.account_no", "Strategy": "hash" }
+  ],
+  "Exclude": [{ "Match": "dev.dbo.Products.full_name" }]
+}
+```
+
+`Match` is `source.schema.table.column`, where `*` stands for any text and case doesn't matter. The most specific rule wins, a rule wins over the preset, and `Exclude` only takes away what the preset found.
+
+| Strategy | Result |
+|---|---|
+| `full` | `***` |
+| `partial` with `KeepFirst`, `KeepLast` | `******5678`, or `***` when nothing would be hidden |
+| `email` | `j***@acme.com` |
+| `hash` | `h:` and an HMAC-SHA256 with `HashSalt`: the same value always gives the same hash, so it can be joined and grouped |
+| `null` | `null` |
+| `redact-type` | `<masked:date>` |
+
+The preset goes by exact column names (`email`, `*_email`, `phone`, `*_phone`, `mobile`, `ssn`, `national_id`, `passport_number`, `tax_id`, `first_name`, `full_name`, `customer_name`, `date_of_birth`, `street_address`, `postal_code`, `ip_address`, `card_number` and a few more), ignoring `_`, `-`, spaces and case. It is short on purpose: `address` or `name` is not in it. Write rules for the rest. `search_objects` marks the masked columns at `full` detail.
+
+Masked columns are followed through aliases, joins, CTEs and subqueries. **Not masked in v1.0:**
+
+- Expressions: `UPPER(email)`, `email + ''`, `CAST(…)`, `MAX(email)`, unless their name in the result matches. The same goes for `UNION`.
+- What a condition gives away: `WHERE email LIKE 'a%'`.
+- On PostgreSQL, a column that a view renames. Write a rule for the view.
+- On SQL Server, renamed columns in the second and later result sets of one statement (a procedure's, or everything after a `DECLARE`), or where the server can't describe the statement.
+- Text in the database's errors and messages.
+
+For protection that holds, use the database's own: column permissions, views, SQL Server Dynamic Data Masking.
+
+### Audit log
+
+On by default. One JSON line for each tool call, refused and failed ones included, and for each start, stop and wrong config: when, which client, tool and source, the SQL and its hash, the outcome, how many rows, which columns were masked, how long it took. Never the results, nor search arguments. The files are in `%LOCALAPPDATA%\MeowQuery\audit` (`~/.local/share/meowquery/audit` on Linux), named by UTC day. Two MeowQuery processes write to a file each.
+
+**The SQL is stored as it was sent**, with any personal data in its literals. `"SqlText": "hash-only"` stores only its hash.
+
+If the log can't be written, calls go on and a warning on stderr counts the lost events. What a config error leaves is in the log only if the config could be read and its `Audit` part is right.
+
+## Configuration
+
+A setting comes from a flag, or else from an environment variable `MEOWQUERY__Section__Key` (`MEOWQUERY__Defaults__MaxRows=100`, `MEOWQUERY__Sources__0__Host=…`), or else from the file. `${VAR}` and `${VAR:-default}` in a value are filled in from the environment. An unknown setting is an error. Relative paths start at the config file's folder.
+
+| Setting | Default | |
+|---|---|---|
+| `Defaults.MaxRows` | 400 | Rows of a result, 0 for no limit |
+| `Defaults.QueryTimeout` | 40 | Seconds, for a whole call |
+| `Defaults.ConnectionTimeout` | 15 | Seconds |
+| `MaxResponseChars` | 80000 | Characters of an answer |
+| `ToolNameSuffix` | `auto` | `auto`: names end in the source's `Id` when there are several. `always`, `never` |
+| `Sources[]` | required | See below |
+| `Tools[]` | all three | `Name`, `Source`, `ReadOnly` (false), `MaxRows` |
+| `Masking` | off | `Enabled`, `Presets`, `Rules`, `Exclude`, `HashSalt` |
+| `Audit.Enabled` | true | |
+| `Audit.Directory` | app data | |
+| `Audit.RollingInterval` | `Day` | Or `None` |
+| `Audit.MaxFileSizeMB` | 100 | A new file at this size |
+| `Audit.RetainedFileCount` | 30 | Older files are deleted |
+| `Audit.SqlText` | `full` | Or `hash-only` |
+
+A source has an `Id` (at most 24 lower-case letters and digits, with single `_` or `-` between them), and may have a `Description` for the agent, `MaxRows` and `MaxPoolSize` (10). It says where to connect in one of three ways:
+
+- **`Dsn`**: `sqlserver://user:${PASSWORD}@host:1433/database?encrypt=true&trustServerCertificate=true` or `postgres://user:${PASSWORD}@host:5432/database?sslmode=verify-full&sslrootcert=ca.pem&search_path=app`. A password written out must be percent-encoded, one from `${VAR}` not.
+- **Fields**: `Type` (`sqlserver`, `postgres`), `Host`, `Port`, `Database`, `User`, `Password`. For SQL Server also `Encrypt`, `TrustServerCertificate`, `InstanceName`, `ApplicationIntent`. For PostgreSQL also `SslMode` (`disable`, `require`, `verify-ca`, `verify-full`), `SslRootCert`, `SearchPath`.
+- **`ConnectionString`** with `Type`: the driver's own.
+
+`meowquery --help` lists the flags. `--dsn` with `--id` replaces the config file for one source; put a DSN that holds a password in `MEOWQUERY_DSN` instead, since other programs can see the arguments. The log goes to stderr and has no SQL or data in it.
+
+## Development
+
+The integration tests need Docker. The projects run one at a time, because one of them measures the start-up time.
+
+```
+dotnet build -c Release
+dotnet test --solution MeowQuery.slnx -c Release --max-parallel-test-modules 1
+dotnet run --project src/MeowQuery.Cli -- --help
+```
 
 License: MIT.

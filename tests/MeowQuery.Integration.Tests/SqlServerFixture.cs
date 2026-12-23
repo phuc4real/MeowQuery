@@ -87,7 +87,10 @@ public sealed class TestDatabase(string connectionString)
 {
     public string ConnectionString { get; } = connectionString;
 
-    public MeowQueryConfig Config(int maxRows = 400, int timeout = 40, int maxChars = 80_000, bool readOnly = false)
+    // One per config, as a server has, so that what a connector remembers is used again.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<MeowQueryConfig, ToolDispatcher> _dispatchers = [];
+
+    public MeowQueryConfig Config(int maxRows = 400, int timeout = 40, int maxChars = 80_000, bool readOnly = false, IReadOnlyDictionary<string, string>? masking = null)
     {
         var b = new SqlConnectionStringBuilder(ConnectionString);
         var parts = b.DataSource.Replace("tcp:", "").Split(',');
@@ -98,6 +101,7 @@ public sealed class TestDatabase(string connectionString)
             ["MEOWQUERY__Tools__1__Name"] = "search_objects", ["MEOWQUERY__Tools__1__Source"] = "dev",
             ["MEOWQUERY__Tools__2__Name"] = "explain_sql", ["MEOWQUERY__Tools__2__Source"] = "dev", ["MEOWQUERY__Tools__2__ReadOnly"] = $"{readOnly}",
         };
+        foreach (var (key, value) in masking ?? new Dictionary<string, string>()) env["MEOWQUERY__Masking__" + key] = value;
         var dsn = $"sqlserver://{b.UserID}:${{P}}@{parts[0]}:{(parts.Length > 1 ? parts[1] : "1433")}/{b.InitialCatalog}?encrypt=true&trustServerCertificate=true";
         var result = ConfigLoader.Load(new ConfigInput(env, Dsn: dsn, Id: "dev", MaxRows: maxRows, QueryTimeout: timeout));
         Assert.Empty(result.Errors);
@@ -108,7 +112,7 @@ public sealed class TestDatabase(string connectionString)
     public async Task<JsonElement> CallAsync(MeowQueryConfig config, ToolKind kind, object arguments, CancellationToken ct = default)
     {
         var tool = new ToolRegistry(config).Tools.Single(t => t.Kind == kind);
-        var dispatcher = new ToolDispatcher(config, s => new SqlServerConnector(s, config.Defaults));
+        var dispatcher = _dispatchers.GetValue(config, c => new ToolDispatcher(c, s => new SqlServerConnector(s, c.Defaults)));
         return await AnswerAsync(config, () => dispatcher.CallAsync(tool, JsonSerializer.SerializeToElement(arguments).EnumerateObject().ToDictionary(p => p.Name, p => p.Value), ct));
     }
 
@@ -122,7 +126,7 @@ public sealed class TestDatabase(string connectionString)
     public Task<JsonElement> Layer2Async(string sql)
     {
         var config = Config();
-        var request = new ExecuteRequest(SqlScript.Parse(sql, SqlDialect.TSql, readOnly: false), true, 400, 80_000);
+        var request = new ExecuteRequest(SqlScript.Parse(sql, SqlDialect.TSql, readOnly: false), true, 400, 80_000, null);
         return AnswerAsync(config, () => new SqlServerConnector(config.Sources[0], config.Defaults).ExecuteAsync(request, default));
     }
 

@@ -3,10 +3,12 @@ using System.Diagnostics;
 using MeowQuery.Core;
 using MeowQuery.Core.Configuration;
 using MeowQuery.Core.Connectors;
+using MeowQuery.Core.Masking;
 using MeowQuery.Core.Results;
 using MeowQuery.Core.Sql;
 using MeowQuery.Core.Tools;
 using Npgsql;
+using Npgsql.Schema;
 using NpgsqlTypes;
 
 namespace MeowQuery.Connectors.PostgreSql;
@@ -18,6 +20,7 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
     private static readonly TimeSpan TypesLifetime = TimeSpan.FromMinutes(1);
     private readonly string _connectionString = ConnectionString(source, defaults);
     private volatile UserTypes _types = new(0, []);
+    private volatile Tables _tables = new(0, []);
 
     /// <summary>Npgsql would cut the SQL at ';' with a lexer of its own, which reads some strings differently from the server.
     /// Without that, the server itself refuses a text with two statements.</summary>
@@ -45,7 +48,7 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
     public async Task<ToolResponse> ExecuteAsync(ExecuteRequest request, CancellationToken ct)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
-        var formatter = new ResultFormatter(source.Id, request.MaxRows, request.MaxResponseChars);
+        var formatter = new ResultFormatter(source.Id, request.MaxRows, request.MaxResponseChars, request.Masking);
         connection.Notice += (_, e) => formatter.AddMessage(e.Notice.MessageText);
         // One time limit for the whole call.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -97,7 +100,9 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
                 // Stopping a statement ends its transaction, so one that writes, or that runs in the user's own, goes to its end.
                 var number = done;
                 await RunStatementAsync(connection, statement, formatter, async session =>
-                    reads[number] && !transaction && await OnlyReadsAsync(session, statement, deadline.Token).ConfigureAwait(false), deadline.Token).ConfigureAwait(false);
+                    reads[number] && !transaction && await OnlyReadsAsync(session, statement, deadline.Token).ConfigureAwait(false), request.Masking is not null, deadline.Token).ConfigureAwait(false);
+                // It may have renamed a column.
+                if (!reads[done]) _tables = new Tables(0, []);
                 if (transaction && !reads[done]) transaction = await InTransactionAsync(connection, deadline.Token).ConfigureAwait(false);
                 done++;
             }
@@ -116,7 +121,7 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
                 await RunCommandAsync(connection, "BEGIN TRANSACTION READ ONLY", deadline.Token).ConfigureAwait(false);
                 try
                 {
-                    await RunStatementAsync(connection, statement, formatter, _ => Task.FromResult(true), deadline.Token).ConfigureAwait(false);
+                    await RunStatementAsync(connection, statement, formatter, _ => Task.FromResult(true), request.Masking is not null, deadline.Token).ConfigureAwait(false);
                 }
                 catch (PostgresException e) when (!IsFatal(e) && !deadline.IsCancellationRequested)
                 {
@@ -233,7 +238,7 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
     }
 
     /// <param name="mayStop">Asked at the row limit, with the server's process id for the session: whether to cancel the rest.</param>
-    private async Task RunStatementAsync(NpgsqlConnection connection, SqlStatement statement, ResultFormatter formatter, Func<int, Task<bool>> mayStop, CancellationToken ct)
+    private async Task RunStatementAsync(NpgsqlConnection connection, SqlStatement statement, ResultFormatter formatter, Func<int, Task<bool>> mayStop, bool masking, CancellationToken ct)
     {
         var session = connection.ProcessID;
         // The server writes every value as text: .NET has no type for many of them (numeric NaN, interval, composites).
@@ -243,7 +248,8 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
         try
         {
             if (reader.FieldCount == 0) formatter.AddAffected(statement.Text, reader.RecordsAffected >= 0 ? reader.RecordsAffected : null);
-            else if (await formatter.AddRowsAsync(statement.Text, reader, ct, PostgresCells.For(reader, await UserTypesAsync(reader, ct).ConfigureAwait(false))).ConfigureAwait(false))
+            else if (await formatter.AddRowsAsync(statement.Text, reader, ct, PostgresCells.For(reader, await UserTypesAsync(reader, ct).ConfigureAwait(false)),
+                masking ? await OriginsAsync(reader, ct).ConfigureAwait(false) : null).ConfigureAwait(false))
             {
                 if (await mayStop(session).ConfigureAwait(false)) stopped = true;
                 else while (await reader.ReadAsync(ct).ConfigureAwait(false)) { }
@@ -304,9 +310,40 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
 
     private sealed record UserTypes(long ReadAt, Dictionary<uint, CellType> ById);
 
-    /// <summary>Asks the server something while the call's own connection is busy. When that fails, nothing is read: the call goes
-    /// on without the answer.</summary>
-    private async Task AsideAsync(string sql, NpgsqlParameter[] parameters, Action<NpgsqlDataReader> read, CancellationToken ct)
+    /// <summary>Which table and column each result column shows (spike S4). The server sends their ids with the result; the names
+    /// are read once a minute at most. Null for a column whose table could not be looked up, so that it is hidden.</summary>
+    private async Task<List<IReadOnlyList<ColumnOrigin>?>> OriginsAsync(NpgsqlDataReader reader, CancellationToken ct)
+    {
+        var columns = (await reader.GetColumnSchemaAsync(ct).ConfigureAwait(false)).Cast<NpgsqlDbColumn>().Select(c => (Table: c.TableOID, Column: c.ColumnAttributeNumber ?? 0)).ToList();
+        var ids = columns.Select(c => c.Table).Where(id => id != 0).Distinct().ToArray();
+        var known = _tables;
+        if (Stopwatch.GetElapsedTime(known.ReadAt) >= TypesLifetime) known = new Tables(Stopwatch.GetTimestamp(), []);
+        var asked = true;
+        if (!ids.All(known.ById.ContainsKey))
+        {
+            // One that isn't found, a temporary table or one that this transaction has just made, stays empty.
+            var found = new Dictionary<uint, Dictionary<short, ColumnOrigin>>(known.ById);
+            foreach (var id in ids) found[id] = [];
+            asked = await AsideAsync("""
+                SELECT a.attrelid, a.attnum, n.nspname::text, c.relname::text, a.attname::text, c.relkind IN ('v', 'm')
+                FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE a.attrelid = ANY ($1) AND c.relpersistence <> 't'
+                """, [new NpgsqlParameter<uint[]> { TypedValue = ids, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Oid }],
+                // The server doesn't say what is behind a view.
+                r => found[r.GetFieldValue<uint>(0)][r.GetInt16(1)] = new ColumnOrigin(r.GetString(2), r.GetString(3), r.GetString(4), Exact: !r.GetBoolean(5)), ct).ConfigureAwait(false);
+            known = known with { ById = found };
+            // An empty one may be there for the next call.
+            if (asked && ids.All(id => found[id].Count > 0)) _tables = known;
+        }
+        return columns.Select(c => c.Table == 0 ? [] : !asked ? null
+            : known.ById[c.Table].TryGetValue(c.Column, out var origin) ? (IReadOnlyList<ColumnOrigin>)[origin] : []).ToList();
+    }
+
+    private sealed record Tables(long ReadAt, Dictionary<uint, Dictionary<short, ColumnOrigin>> ById);
+
+    /// <summary>Asks the server something while the call's own connection is busy. When that fails, nothing is read, the answer is
+    /// false, and the call goes on without it.</summary>
+    private async Task<bool> AsideAsync(string sql, NpgsqlParameter[] parameters, Action<NpgsqlDataReader> read, CancellationToken ct)
     {
         try
         {
@@ -317,9 +354,11 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
             command.Parameters.AddRange(parameters);
             await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false)) read(reader);
+            return true;
         }
         catch (Exception e) when (e is NpgsqlException or TimeoutException or IOException && !ct.IsCancellationRequested)
         {
+            return false;
         }
     }
 

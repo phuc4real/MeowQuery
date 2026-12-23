@@ -38,7 +38,7 @@ public static class ExplainFormatter
             if (messages.Length > 0) messages.Append(',');
             messages.Append(entry);
         }
-        return new ToolResponse(Envelope(plan, truncated, messages.ToString(), left), false);
+        return new ToolResponse(Envelope(plan, truncated, messages.ToString(), left), false) { Stats = new CallStats(null, null, truncated, []) };
 
         string Envelope(string planJson, bool truncated, string messagesJson, int leftOut)
         {

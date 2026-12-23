@@ -66,11 +66,32 @@ public abstract class HostTests(PostgresFixture postgres, ITestOutputHelper outp
             var (code, took, stdout, stderr) = await server.CloseAsync();
             Assert.Equal(0, code);
             Assert.True(took < StopGrace, $"stopped after {took}");
-            seen.AddRange([stdout, stderr]);
+            var audit = server.Audit();
+            // Three calls, and on the first start the one that was given up and the one after it.
+            Assert.Equal(start == 0 ? 5 : 3, audit.Split('\n').Count(l => l.Contains("\"eventType\":\"tool_call\"")));
+            Assert.Contains("\"clientInfo\":{\"name\":\"MeowHub\",\"version\":\"1.0.0\"}", audit);
+            seen.AddRange([stdout, stderr, audit]);
         }
+        await MaskedAsync(config, password, query);
         Assert.Equal(definitions[0], definitions[1]);
         Assert.NotEmpty(string.Concat(seen));
         Assert.All(seen.Concat(definitions), text => Assert.DoesNotContain(password, text));
+    }
+
+    /// <summary>FR-10 AC: a masked value is in no result, log or audit event.</summary>
+    private static async Task MaskedAsync(string config, string password, string query)
+    {
+        using var server = new ServerProcess(["--config", config, "--log-level", "Trace"], (SecretName, password),
+            ("MEOWQUERY__Masking__Enabled", "true"), ("MEOWQUERY__Masking__Rules__0__Match", "dev.*.t.name"), ("MEOWQUERY__Masking__Rules__0__Strategy", "full"));
+        await server.AskAsync(ServerProcess.Initialize);
+        await server.SendAsync(ServerProcess.Initialized);
+        var answer = await server.AskAsync($$$$"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"execute_sql","arguments":{"sql":"{{{{query}}}}"}}}""");
+        var (_, _, stdout, stderr) = await server.CloseAsync();
+        var audit = server.Audit();
+        Assert.Matches("""maskedColumns":\["(dbo|public)\.t\.name"\]""", audit);
+        // The SDK escapes what isn't ASCII, so the letters around it count too.
+        Assert.Matches(@"rows\\?.*\*\*\*", answer);
+        Assert.All([answer, stdout, stderr, audit], text => { Assert.DoesNotContain("một", text); Assert.DoesNotContain("u1ED9", text, StringComparison.OrdinalIgnoreCase); });
     }
 }
 

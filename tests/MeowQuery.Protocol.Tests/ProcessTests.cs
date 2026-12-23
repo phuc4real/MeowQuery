@@ -113,12 +113,24 @@ public sealed class ProcessTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task Masking_refuses_to_start_until_it_is_built()
+    public async Task Masking_says_at_startup_that_it_is_best_effort()
     {
-        using var server = new ServerProcess(["--dsn", Unreachable], ("MEOWQUERY__Masking__Enabled", "true"));
+        using var server = new ServerProcess(["--dsn", Unreachable], ("MEOWQUERY__Masking__Enabled", "true"), ("MEOWQUERY__Masking__Presets__0", "pii"));
+        await server.AskAsync(ServerProcess.Initialize);
         var (code, _, _, stderr) = await server.CloseAsync();
-        Assert.Equal(2, code);
-        Assert.Contains("NOT be masked", stderr);
+        Assert.Equal(0, code);
+        Assert.Contains("Masking is best-effort in v1.0: do not use with real PII.", stderr);
+        Assert.DoesNotContain("nothing is masked", stderr);
+    }
+
+    [Theory]
+    [InlineData("MEOWQUERY__Masking__Enabled", "true", "no Rules and no Presets")]
+    [InlineData("MEOWQUERY__Masking__Presets__0", "pii", "Enabled is not true")]
+    public async Task Masking_that_masks_nothing_is_a_warning(string key, string value, string warning)
+    {
+        using var server = new ServerProcess(["--dsn", Unreachable], (key, value));
+        await server.AskAsync(ServerProcess.Initialize);
+        Assert.Contains(warning, (await server.CloseAsync()).Stderr);
     }
 
     [Fact]

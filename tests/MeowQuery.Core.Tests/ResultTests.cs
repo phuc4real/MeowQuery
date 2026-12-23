@@ -22,7 +22,7 @@ public sealed class ResultTests
 
     private static async Task<(JsonElement Statement, bool Unread, string Json)> One(string[] columns, IEnumerable<object?[]> rows, int maxRows = 400, int cap = Cap)
     {
-        var formatter = new ResultFormatter("dev", maxRows, cap);
+        var formatter = new ResultFormatter("dev", maxRows, cap, null);
         var unread = await formatter.AddRowsAsync("SELECT 1", Rows(columns, rows), default);
         var json = formatter.Complete().Json;
         Assert.True(json.Length <= cap, $"{json.Length} characters");
@@ -34,7 +34,7 @@ public sealed class ResultTests
     [Fact]
     public async Task The_envelope_is_the_one_of_the_PRD()
     {
-        var formatter = new ResultFormatter("dev_sql", 400, Cap);
+        var formatter = new ResultFormatter("dev_sql", 400, Cap, null);
         Assert.False(await formatter.AddRowsAsync("SELECT Id, Email FROM t", Rows(["Id", "Email"], [[1, "é \"a\""], [2, null]]), default));
         formatter.AddAffected("DELETE t", 3);
         formatter.AddAffected("DROP TABLE t", null);
@@ -75,7 +75,7 @@ public sealed class ResultTests
     [Fact]
     public async Task Many_statements_and_messages_stay_under_the_cap()
     {
-        var formatter = new ResultFormatter("dev", 400, 1000);
+        var formatter = new ResultFormatter("dev", 400, 1000, null);
         for (var i = 0; i < 200; i++)
         {
             await formatter.AddRowsAsync(new string('x', 5000), Rows(["a"], [["value"]]), default);
@@ -91,7 +91,7 @@ public sealed class ResultTests
     [Fact]
     public async Task A_message_between_the_rows_does_not_cost_the_result_set()
     {
-        var formatter = new ResultFormatter("dev", 0, 10_000);
+        var formatter = new ResultFormatter("dev", 0, 10_000, null);
         IEnumerable<object?[]> Source()
         {
             for (var i = 0; i < 1000; i++) yield return [new string('x', 40)];
@@ -131,7 +131,7 @@ public sealed class ResultTests
     [Fact]
     public async Task A_value_the_driver_cannot_read_does_not_fail_the_query()
     {
-        var formatter = new ResultFormatter("dev", 0, Cap);
+        var formatter = new ResultFormatter("dev", 0, Cap, null);
         await formatter.AddRowsAsync("SELECT 1", new NamedReader(new DataTable().CreateDataReader(), ["a", "b"], new List<object?[]> { new object?[] { new InvalidCastException(), 1 } }.GetEnumerator()), default);
         Assert.Contains("""[["<unreadable: object>",1]]""", formatter.Complete().Json);
     }

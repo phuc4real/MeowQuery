@@ -1,6 +1,9 @@
 using System.Data.Common;
+using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using MeowQuery.Core;
+using MeowQuery.Core.Auditing;
 using MeowQuery.Core.Configuration;
 using MeowQuery.Core.Tools;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,7 +24,7 @@ internal static class McpHost
 {
     private static readonly TimeSpan StopGrace = TimeSpan.FromMilliseconds(500);
 
-    public static async Task RunAsync(ToolRegistry registry, ToolExecutor execute, Redactor redactor, Stream input, Stream output, LogLevel logLevel, Action<ILogger>? onStart = null)
+    public static async Task RunAsync(ToolRegistry registry, ToolExecutor execute, Redactor redactor, Stream input, Stream output, LogLevel logLevel, Action<ILogger>? onStart = null, AuditLogger? audit = null)
     {
         using var stop = new CancellationTokenSource();
         // A call that is slow to cancel is left behind after this, or the SDK would wait for it past the 1 s of FR-6.
@@ -41,10 +44,24 @@ internal static class McpHost
             .WithCallToolHandler(async (context, callToken) =>
             {
                 var name = context.Params?.Name ?? "";
-                var tool = registry.Find(name) ?? throw new McpProtocolException($"Unknown tool: '{name}'", McpErrorCode.InvalidParams);
+                var tool = registry.Find(name);
+                var arguments = context.Params?.Arguments ?? new Dictionary<string, JsonElement>();
+                var started = DateTimeOffset.UtcNow;
+                var watch = Stopwatch.GetTimestamp();
+                if (tool is null)
+                {
+                    Audit(ErrorCodes.Validation, null);
+                    throw new McpProtocolException($"Unknown tool: '{name}'", McpErrorCode.InvalidParams);
+                }
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(callToken, stop.Token);
-                var response = await CallAsync(execute, tool, context.Params?.Arguments ?? new Dictionary<string, JsonElement>(), log!, redactor, linked.Token, abandon.Token).ConfigureAwait(false);
+                var response = await CallAsync(execute, tool, arguments, log!, redactor, linked.Token, abandon.Token).ConfigureAwait(false);
+                Audit(response.Code, response.Stats);
                 return new CallToolResult { Content = [new TextContentBlock { Text = response.Json }], IsError = response.IsError };
+
+                void Audit(string? code, CallStats? stats) => audit?.ToolCall(new AuditedCall(
+                    started, Stopwatch.GetElapsedTime(watch), context.JsonRpcRequest.Id.ToString(), context.Server.ClientInfo?.Name, context.Server.ClientInfo?.Version,
+                    EndClient(context.Params?.Meta), name, tool, Text(arguments, "sql"),
+                    tool?.Kind == ToolKind.ExplainSql ? arguments.TryGetValue("analyze", out var analyze) && analyze.ValueKind == JsonValueKind.True : null, code, stats));
             });
 
         using var host = builder.Build();
@@ -94,6 +111,31 @@ internal static class McpHost
             // Only the type: a message may hold SQL text, data or a connection string.
             if (e is not (ToolException or DbException or TimeoutException)) log.LogError("Call to {Tool} failed unexpectedly: {Type}", tool.Name, e.GetType().FullName);
             return response;
+        }
+    }
+
+    /// <summary>The client behind a gateway such as MeowHub, as that client names itself (FR-12.1).</summary>
+    private static string? EndClient(JsonObject? meta)
+    {
+        try
+        {
+            return meta?["meowhub/client"] is JsonValue value && value.TryGetValue<string>(out var name) ? name : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null; // Half a surrogate pair.
+        }
+    }
+
+    private static string? Text(IDictionary<string, JsonElement> arguments, string name)
+    {
+        try
+        {
+            return arguments.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null; // Half a surrogate pair. The call fails on it too.
         }
     }
 

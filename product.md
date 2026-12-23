@@ -28,6 +28,7 @@
 | v1.0.7 | Read-only classifier settled while building M1.2, checked against real servers (FR-4.1): SQL Server's help procedures by exact name instead of `sp_help*`, which let a user's own `sp_help_mine` write; refused words count anywhere in T-SQL, which needs no `;`; a list of refused PostgreSQL functions. Statement splitting and result details (FR-2.3, FR-4.4). Until masking is built, `Masking.Enabled: true` refuses to start (FR-10.4) |
 | v1.0.8 | Settled while building M1.3 (SQL Server): the escape check runs after each statement (FR-4.1); a statement that writes, or that runs in an open transaction, is not cancelled at the row limit (FR-4.2); row counts from `sys.partitions`, which a read-only login can read, and the exact `search_objects` shapes (FR-2.4); one time limit for the whole call (FR-4.3); an open transaction is rolled back at the end of a call (FR-2.3); `--validate` exits with 1 when a source can't be reached (FR-7) |
 | v1.0.9 | Settled while building M1.4 (PostgreSQL): on a read-only tool each statement has its own `READ ONLY` transaction (FR-4.1); a `SELECT` that writes through a function is not cancelled at the row limit (FR-4.2); the server-side time limit is set for the session (FR-4.3); values come as the server writes them (FR-4.4); `sslrootcert` is always checked, GSS encryption is off (FR-1.2); extensions' objects are left out of `search_objects` (FR-2.4); no `COPY` to or from the client (FR-2.3) |
+| v1.0.10 | Settled while building M3.1 and M3.2. **Masking (FR-10.4):** how each driver tells a column's origin (spike S4), what matches by name only, `Masking.Enabled` no longer refused, the notice in ASCII (stderr has the console's code page on Windows). The 10% limit is missed on SQL Server on a fast local database. **Audit (FR-11):** a file per process, `eventId` is a UUIDv7, when a `config_error` can be recorded. `@@ROWCOUNT` (FR-2.3) |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -278,6 +279,7 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 - Input: `sql` (string, required).
 - Runs one or more `;`-separated statements in order. Splitting uses an engine-aware lexer that respects strings, `[brackets]`, `"identifiers"`, comments, and PostgreSQL `$tag$` quoting.
 - **SQL Server exceptions to the `;` split:** a `BEGIN … END` block, a module's body (`CREATE PROCEDURE …`), `IF …; ELSE …`, and everything from a `DECLARE` on stay one statement, because a cut would change or break them. PostgreSQL's `BEGIN ATOMIC … END` body also stays whole.
+- **`@@ROWCOUNT`:** on a read-only tool it is always 1 after a `;`, because the escape check (FR-4.1) runs in between. On a tool that may write it is right.
 - Returns one result entry per statement: `columns`, `rows`, `count` (rows returned or affected), and `truncated`.
 - PostgreSQL `COPY` from `STDIN` or to `STDOUT` is an `EXECUTION_ERROR`: there is no stream to the client.
 - SQL Server `PRINT` / info messages and PostgreSQL `NOTICE`s are returned in `messages`.
@@ -683,14 +685,17 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 
 **FR-10.4 Application (v1.0, best-effort).**
 - Masking is applied to `execute_sql` result sets after fetch and before serialization.
-- Columns are resolved through `DbDataReader.GetColumnSchema()` (`BaseSchemaName`, `BaseTableName`, `BaseColumnName`) where the provider supplies them. Otherwise the fallback matches on result column name or alias.
+- Columns are resolved to their table where the engine can say it (spike S4). SQL Server: `sys.dm_exec_describe_first_result_set`, asked before the statement, which names both a view and the table behind it. PostgreSQL: the table and column ids that come with the result, with names kept for at most a minute; a view is named as itself. If that lookup fails, the column is masked whole.
+- Otherwise, and for temporary tables and PostgreSQL's views, rules match by the column's name. A rule with `*` as its column then counts only if its schema and table are `*` too, or it would mask every expression.
+- The most specific rule has the most parts without `*`, then the most other characters, then comes first in the config.
 - `search_objects` at `full` detail marks matching columns `masked: true`.
 - **Known v1.0 limitations:**
   - Expressions bypass masking, e.g. `UPPER(email)`, `email + ''`, `CAST(...)`. So do predicates used for inference, such as `WHERE email LIKE 'a%'`.
+  - `UNION`, and on SQL Server the second and later result sets of one statement, match by the name in the result only.
   - DB error messages are not redacted.
   - These limitations are why the release gate in §5.3 exists.
-- **Until masking is built (M3.1), `Masking.Enabled: true` is refused at startup**, so nobody takes unmasked rows for masked ones **[Decision, 2026-12-22]**.
-- When masking is enabled, startup logs this notice: "Masking is best-effort in v1.0 — do not use with real PII."
+- Startup warns when masking is enabled without rules or presets, and when there are some but it is not enabled, so nobody takes unmasked rows for masked ones.
+- When masking is enabled, startup logs this notice: "Masking is best-effort in v1.0: do not use with real PII."
 
 **FR-10.5 Strict mode — v1.1.**
 - `Masking.Mode: "strict"` (default in v1.1).
@@ -716,7 +721,7 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 - [ ] Each strategy produces the specified output. `hash` gives the same result across calls and restarts.
 - [ ] `Exclude[]` entries are never masked by the preset.
 - [ ] Masked values never appear in the audit log or stderr logs.
-- [ ] Masking adds ≤ 10% latency on a 1,000-row × 20-column result.
+- [ ] Masking adds ≤ 10% latency on a 1,000-row × 20-column result. (PostgreSQL: met. SQL Server: about 1.3 ms more, for asking where the columns come from, which is 23% of a 6 ms call to a local container. Numbers in `plan.md` M3.1.)
 
 **AC — v1.1**
 - [ ] In strict mode, a bypass corpus of ≥ 50 patterns per engine is blocked or masked.
@@ -730,7 +735,7 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 
 **FR-11.1 Events (v1.0).**
 - Exactly **one `tool_call` event per tool call**, including blocked and failed calls. The `outcome` field says which: `success`, `error:<CODE>` or `blocked:<CODE>`.
-- Additional events: `startup` (records the version, sources, and auth mode with account name only), `shutdown`, `config_error`.
+- Additional events: `startup` (records the version, sources, and auth mode with account name only), `shutdown` (with the number of lost events), `config_error` (only when the config could be read and its `Audit` section is right; not for `--validate`).
 
 **FR-11.2 Event schema (JSON Lines, v1.0):**
 
@@ -759,6 +764,9 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
   "serverVersion": "1.0.0"
 }
 ```
+- `timestamp` is when the call began. `eventId` is a UUIDv7, which sorts by time.
+- `sqlText` has the configured passwords replaced. A `search_objects` call has neither `sqlText` nor `statementHash`.
+- A call to a tool that doesn't exist is an event too, with `source: null`.
 - `principal` is the OS user running MeowQuery **[Assumption A-6]**.
 - `dbPrincipal` is the account the source connects as, with no secret: `sql:<user>`, `integrated:<OS user>`, `ntlm:<DOMAIN\user>`, `pg:<user>`, or `null` for SQLite. With `ntlm` it differs from `principal`.
 - `correlationId` is the MCP request id.
@@ -771,6 +779,7 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 **FR-11.3 Sink and delivery (v1.0).**
 - **JSONL file sink only.** There is no SQLite or database sink **[Decision D-13]**.
 - Files roll by day and/or size, with retention by file count. The default directory is the OS app-data folder (`%LOCALAPPDATA%\MeowQuery\audit`, `~/.local/share/meowquery/audit`) **[Proposal]**.
+- Files are named `meowquery-audit-<UTC day>.jsonl`, then `.1`, `.2`… Each process holds a file of its own, since two hosts may use one directory. Only files with such names are ever deleted.
 - A relative `Audit.Directory` resolves against the config file's directory, as SQLite paths do (FR-1.2), never against the CWD. Hosts choose the CWD: under MeowHub it is `%USERPROFILE%`.
 - Writes go through a bounded channel (capacity 10,000) to a single writer that **flushes after every event**. A host that kills the process, such as MeowHub after its 2 s stop grace, loses at most the event being written.
 - **Fail-open:** if the channel is full or the file can't be written, the event is dropped, a drop counter is incremented, and a warning is logged to stderr. Pending events are flushed on graceful stop (FR-6).

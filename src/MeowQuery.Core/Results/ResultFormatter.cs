@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Data.Common;
 using System.Text;
 using System.Text.Json;
+using MeowQuery.Core.Masking;
 using MeowQuery.Core.Tools;
 
 namespace MeowQuery.Core.Results;
@@ -23,10 +24,19 @@ public sealed class ResultFormatter
     private int _pending;
     private int _statementsLeftOut;
     private int _messagesLeftOut;
+    private readonly string _sourceId;
+    private readonly MaskingEngine? _masking;
+    private readonly SortedSet<string> _masked = new(StringComparer.Ordinal);
+    private int? _returned;
+    private int? _affected;
+    private bool _truncated;
 
     /// <param name="maxRows">0 is no limit.</param>
-    public ResultFormatter(string sourceId, int maxRows, int maxChars)
+    /// <param name="masking">Null: masking is off.</param>
+    public ResultFormatter(string sourceId, int maxRows, int maxChars, MaskingEngine? masking)
     {
+        _sourceId = sourceId;
+        _masking = masking;
         _maxChars = maxChars;
         _maxRows = maxRows;
         _head = $$"""{"success":true,"data":{"source_id":{{Json(j => j.WriteStringValue(sourceId))}},"statements":[""";
@@ -38,8 +48,12 @@ public sealed class ResultFormatter
     /// <summary>Adds one result set, reading no more rows than it needs. When it returns true rows were left unread, and the
     /// caller cancels the command or reads past them.</summary>
     /// <param name="read">Reads a column of the current row. Default: <see cref="CellWriter.Read"/>.</param>
-    public async Task<bool> AddRowsAsync(string sql, DbDataReader reader, CancellationToken ct, Func<int, object?>? read = null)
+    /// <param name="origins">Where each column comes from, for masking. Null for a column whose origin could not be read, which is
+    /// then masked whole. Without the list, columns are matched by name.</param>
+    public async Task<bool> AddRowsAsync(string sql, DbDataReader reader, CancellationToken ct, Func<int, object?>? read = null, IReadOnlyList<IReadOnlyList<ColumnOrigin>?>? origins = null)
     {
+        var masks = Enumerable.Range(0, reader.FieldCount).Select(MaskOf).ToArray();
+        var types = masks.Select((m, i) => m is null ? "" : reader.GetDataTypeName(i)).ToArray();
         var entry = new StringBuilder(Json(j =>
         {
             j.WriteStartObject();
@@ -71,7 +85,7 @@ public sealed class ResultFormatter
             var row = Json(j =>
             {
                 j.WriteStartArray();
-                for (var i = 0; i < reader.FieldCount; i++) CellWriter.Write(j, read is null ? CellWriter.Read(reader, i) : read(i));
+                for (var i = 0; i < reader.FieldCount; i++) CellWriter.Write(j, Cell(i));
                 j.WriteEndArray();
             });
             if (row.Length + 1 > Room)
@@ -87,24 +101,45 @@ public sealed class ResultFormatter
         entry.Append("],\"count\":").Append(rows).Append(",\"truncated\":").Append(reason is null ? "false" : "true");
         if (reason is not null) entry.Append(",\"truncated_reason\":\"").Append(reason).Append('"');
         AddStatement(entry.Append('}').ToString());
+        _returned = (_returned ?? 0) + rows;
+        _truncated |= reason is not null;
         return reason is not null;
+
+        object? Cell(int i)
+        {
+            var value = read is null ? CellWriter.Read(reader, i) : read(i);
+            return masks[i] is { } mask ? mask.Apply(value, types[i]) : value;
+        }
+
+        ColumnMask? MaskOf(int i)
+        {
+            if (_masking is null) return null;
+            var name = reader.GetName(i);
+            var mask = origins is not null && origins[i] is null ? _masking.Unknown(name) : _masking.Find(_sourceId, name, origins?[i] ?? []);
+            if (mask is not null) _masked.Add(mask.Column);
+            return mask;
+        }
     }
 
     /// <summary>A statement that returned no result set.</summary>
     /// <param name="affected">Null when the engine doesn't say, as for DDL.</param>
-    public void AddAffected(string sql, int? affected) => AddStatement(Json(j =>
+    public void AddAffected(string sql, int? affected)
     {
-        j.WriteStartObject();
-        j.WriteString("sql", CellWriter.Shorten(sql, MaxSqlEcho));
-        j.WriteStartArray("columns");
-        j.WriteEndArray();
-        j.WriteStartArray("rows");
-        j.WriteEndArray();
-        if (affected is { } n) j.WriteNumber("count", n);
-        else j.WriteNull("count");
-        j.WriteBoolean("truncated", false);
-        j.WriteEndObject();
-    }));
+        if (affected is { } more) _affected = (_affected ?? 0) + more;
+        AddStatement(Json(j =>
+        {
+            j.WriteStartObject();
+            j.WriteString("sql", CellWriter.Shorten(sql, MaxSqlEcho));
+            j.WriteStartArray("columns");
+            j.WriteEndArray();
+            j.WriteStartArray("rows");
+            j.WriteEndArray();
+            if (affected is { } n) j.WriteNumber("count", n);
+            else j.WriteNull("count");
+            j.WriteBoolean("truncated", false);
+            j.WriteEndObject();
+        }));
+    }
 
     /// <summary>PRINT output, a NOTICE.</summary>
     public void AddMessage(string text)
@@ -124,7 +159,10 @@ public sealed class ResultFormatter
         var answer = new StringBuilder(_head).Append(_statements).Append("],\"messages\":[").Append(_messages).Append(']');
         if (_statementsLeftOut > 0) answer.Append(",\"statements_left_out\":").Append(_statementsLeftOut);
         if (_messagesLeftOut > 0) answer.Append(",\"messages_left_out\":").Append(_messagesLeftOut);
-        return new ToolResponse(answer.Append("}}").ToString(), false);
+        return new ToolResponse(answer.Append("}}").ToString(), false)
+        {
+            Stats = new CallStats(_returned, _affected, _truncated || _statementsLeftOut > 0, [.. _masked]),
+        };
     }
 
     private void AddStatement(string entry)

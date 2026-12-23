@@ -1,6 +1,6 @@
 # Plan: MeowQuery v1.0 (Personal)
 
-> Builds v1.0 of `product.md` (PRD v1.0.9): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
+> Builds v1.0 of `product.md` (PRD v1.0.10): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
 > Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1.1 to M1.4 done, and M1.5 up to the first real use (2026-12-22).
@@ -227,17 +227,31 @@ Built (2026-12-22). **M2 is done** (2026-12-23).
 
 ### M3.1: Masking
 
-- [ ] **`MaskingEngine`** (FR-10, v1.0): `Rules[]` with globs, most specific wins; the `pii` preset (FR-10.2 table; names compared ignoring case, `_`, `-` and spaces); `Exclude[]`; strategies `full`, `partial`, `email`, `hash` (HMAC-SHA256 with `HashSalt`), `null`, `redact-type`. Columns resolved through `GetColumnSchema()`, with the name/alias fallback. `search_objects` at `full` marks `masked: true`. Startup notice (FR-10.4).
-- Tests: FR-10 v1.0 AC on SQL Server and PostgreSQL fixtures (one column per category, fake data); masking adds ≤ 10% latency (BenchmarkDotNet, recorded here).
+- [x] **`MaskingEngine`** (FR-10, v1.0): `Rules[]` with globs, most specific wins; the `pii` preset (FR-10.2 table; names compared ignoring case, `_`, `-` and spaces); `Exclude[]`; strategies `full`, `partial`, `email`, `hash` (HMAC-SHA256 with `HashSalt`), `null`, `redact-type`. Columns resolved through `GetColumnSchema()`, with the name/alias fallback. `search_objects` at `full` marks `masked: true`. Startup notice (FR-10.4).
+- Tests: FR-10 v1.0 AC on SQL Server and PostgreSQL fixtures (one column per category, fake data); masking adds ≤ 10% latency (recorded here).
+
+Built (2026-12-23).
+- **Spike S4** (`docs/spikes/s4-column-origin.md`): `GetColumnSchema()` alone names no table on either engine, so SQL Server is asked with `sys.dm_exec_describe_first_result_set`, and on PostgreSQL the ids that come with the result are looked up.
+- **Latency**, 300 calls each way of `SELECT *` on 1,000 rows × 20 columns (4 masked), scratch containers, median: PostgreSQL 13 4.87 → 5.17 ms (+6%), PostgreSQL 17 4.84 → 5.22 ms (+8%), **SQL Server 5.59 → 6.88 ms (+23%): over the limit.** The extra 1.3 ms is the round trip that asks for the origins, not the masking, so it weighs less on a slower query. Keeping the answers per SQL text would pass the test but hardly help an agent, which seldom sends the same SQL twice, and could be out of date after a schema change. A test marked explicit (`*MaskingTests.Latency`) instead of BenchmarkDotNet: it needs the containers anyway.
+- PostgreSQL's first call to a table pays about 55 ms for the second connection of the lookup, then nothing for a minute.
+- **Found:** `UPDATE …; SELECT @@ROWCOUNT` always gave 1 on SQL Server since M1.3, because the check for an open transaction ran in between. Fixed for tools that may write. On a read-only tool the escape check can't be left out, so there it stays 1 (README).
+- **Found:** stderr has the console's code page on Windows, so the notice's dash came out broken. The notice is ASCII now.
 
 ### M3.2: Audit
 
-- [ ] **`AuditLogger`** (FR-11, v1.0): one `tool_call` per call (success, error, blocked), plus `startup`, `shutdown`, `config_error`; the FR-11.2 schema, `dbPrincipal` and `endClient` (from `_meta`) included; `SqlText` `full` / `hash-only`; JSONL in `Audit.Directory` or the app-data default; rolling by day and size; retention by file count; a bounded channel (10,000) with one writer that flushes after every event; fail-open with a drop counter and a stderr warning; flushed on graceful stop.
+- [x] **`AuditLogger`** (FR-11, v1.0): one `tool_call` per call (success, error, blocked), plus `startup`, `shutdown`, `config_error`; the FR-11.2 schema, `dbPrincipal` and `endClient` (from `_meta`) included; `SqlText` `full` / `hash-only`; JSONL in `Audit.Directory` or the app-data default; rolling by day and size; retention by file count; a bounded channel (10,000) with one writer that flushes after every event; fail-open with a drop counter and a stderr warning; flushed on graceful stop.
 - Tests: FR-11 v1.0 AC; no masked value and no password in audit or stderr; audit ≤ 2 ms p95 (recorded); the process killed right after a call still has the event on disk.
+
+Built (2026-12-23).
+- **Cost**, p95 of 1,000: a call waits 0.001 ms for the queue; the write takes 0.016 ms on the writer's thread. The limit is 2 ms.
+- One file per process: each holds its file open, and a second MeowQuery takes the next number. Half a line left by a killed process gets its line end before the next event.
+- The tests' server processes write to a temporary directory of their own, never to the user's audit log.
+- **Tests, M3.1 and M3.2 together:** 1,074, all passing on Windows (Core 786, integration 255, protocol 33). Core and protocol also pass in a Linux container, where files are locked and protected differently.
+- **Manual, on `kiri`** with the read-only login, the preset on and one exclusion: names, e-mail, phone, birth date and national id masked, also through an alias in a join; the excluded column shown; a `DELETE` recorded as `blocked:READONLY_VIOLATION`; one event per call; no password in the audit log or on stderr. The preset doesn't know `kiri`'s `address` and `credit_card_last4`: they need rules (A-9).
 
 ### M3.3: Docs, packaging, exit check, release
 
-- [ ] **README** (§8 Docs): quick start; config reference; Claude Code setup, directly and through MeowHub; security notes (read-only is a guardrail, masking limits, the §5.3 gate and D-24, NTLM caveats); **"Use with MeowHub"**: MH-1, MH-1a (only long, random passwords in `secretEnv`), MH-3 with MeowHub's change classes, MH-6 (60 s tool timeout).
+- [x] **README** (§8 Docs, 2026-12-23): quick start; config reference; Claude Code setup, directly and through MeowHub; security notes (read-only is a guardrail, masking limits, the §5.3 gate and D-24, NTLM caveats); **"Use with MeowHub"**: MH-1, MH-1a (only long, random passwords in `secretEnv`), MH-3 with MeowHub's change classes, MH-6 (60 s tool timeout).
 - [ ] **MeowHub exit check** (FR-12 AC, manual): a MeowHub Debug build on a scratch data folder; every FR-12 AC item checked and recorded here, with the MeowHub commit used. Re-check FR-12.1 against that commit first (A-10).
 - [ ] **§11.2 release acceptance**, each item recorded with how it was checked. Tag `v1.0.0`, GitHub release with the tool package.
 
