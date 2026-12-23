@@ -3,7 +3,7 @@
 > Builds v1.0 of `product.md` (PRD v1.0.11): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, version 1.0.0; the tag and the GitHub release are left.
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). Next: M4 when its gate opens (Q1), M5 optional.
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -265,7 +265,7 @@ Built (2026-12-23).
   - **Claude Code directly:** by the owner, with a config of its own and no MeowHub, on `kiri`. All 3 tools used; names and e-mails masked; a missing index found from the plan; `DELETE` and `WAITFOR` refused with `READONLY_VIOLATION`. The audit file has every call, from client `claude-code`.
   - **MeowHub:** the exit check above.
   - **Docs:** README, the box at the top and "Security".
-- [ ] **Release:** tag `v1.0.0`, GitHub release with the tool package.
+- [x] **Release** (2026-12-23): tag `v1.0.0` on `b0bb253`, CI green, GitHub release with the tool package.
 
 ### M4: `integrated` and `ntlm` (gated)
 
