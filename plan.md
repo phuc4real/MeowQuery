@@ -1,9 +1,9 @@
 # Plan: MeowQuery v1.0 (Personal)
 
-> Builds v1.0 of `product.md` (PRD v1.0.10): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
+> Builds v1.0 of `product.md` (PRD v1.0.11): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1.1 to M1.4 done, and M1.5 up to the first real use (2026-12-22).
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; the §11.2 release acceptance is left.
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -17,7 +17,7 @@
 - **This machine is not domain-joined** (`PartOfDomain = False`), and the company SQL Server can't be reached from it today. So M4 (`integrated`, `ntlm`) is gated (D-22).
 - **Some company databases hold real PII.** The databases the owner will test with hold none (D-24).
 - **Remote:** `origin` = `github.com/phuc4real/MeowQuery`, so GitHub Actions is available for CI.
-- **MeowHub:** `D:\Repository\MeowHub` at `fac3957` (re-checked 2026-12-22). Its gateway behaviour is in PRD FR-12.1. Of the 4 findings sent on 2026-12-21, 3 are done: only likely secrets are ticked Secret on import; a test shows a timed-out call is cancelled at the server; the client name is sent in `_meta` as `meowhub/client`. `_fields` stays open until M8 (O-7). Vault values are still masked at any length, so MH-1a's README guidance stays.
+- **MeowHub:** `D:\Repository\MeowHub` at `72a99a7` (re-checked 2026-12-23). Its gateway behaviour is in PRD FR-12.1. Of the 4 findings sent on 2026-12-21, 3 are done: only likely secrets are ticked Secret on import; a test shows a timed-out call is cancelled at the server; the client name is sent in `_meta` as `meowhub/client`. The fourth, `_fields`, moved to MeowHub's M12, with a switch per server (O-7). Vault values are still masked at any length, so MH-1a's README guidance stays.
 
 ## Conventions
 
@@ -232,7 +232,7 @@ Built (2026-12-22). **M2 is done** (2026-12-23).
 
 Built (2026-12-23).
 - **Spike S4** (`docs/spikes/s4-column-origin.md`): `GetColumnSchema()` alone names no table on either engine, so SQL Server is asked with `sys.dm_exec_describe_first_result_set`, and on PostgreSQL the ids that come with the result are looked up.
-- **Latency**, 300 calls each way of `SELECT *` on 1,000 rows × 20 columns (4 masked), scratch containers, median: PostgreSQL 13 4.87 → 5.17 ms (+6%), PostgreSQL 17 4.84 → 5.22 ms (+8%), **SQL Server 5.59 → 6.88 ms (+23%): over the limit.** The extra 1.3 ms is the round trip that asks for the origins, not the masking, so it weighs less on a slower query. Keeping the answers per SQL text would pass the test but hardly help an agent, which seldom sends the same SQL twice, and could be out of date after a schema change. A test marked explicit (`*MaskingTests.Latency`) instead of BenchmarkDotNet: it needs the containers anyway.
+- **Latency**, 300 calls each way of `SELECT *` on 1,000 rows × 20 columns (4 masked), scratch containers, median: PostgreSQL 13 4.87 → 5.17 ms (+6%), PostgreSQL 17 4.84 → 5.22 ms (+8%), **SQL Server 5.59 → 6.88 ms (+23%): over the limit, accepted by the owner (D-26).** The extra 1.3 ms is the round trip that asks for the origins, not the masking, so it weighs less on a slower query. Keeping the answers per SQL text would pass the test but hardly help an agent, which seldom sends the same SQL twice, and could be out of date after a schema change. A test marked explicit (`*MaskingTests.Latency`) instead of BenchmarkDotNet: it needs the containers anyway.
 - PostgreSQL's first call to a table pays about 55 ms for the second connection of the lookup, then nothing for a minute.
 - **Found:** `UPDATE …; SELECT @@ROWCOUNT` always gave 1 on SQL Server since M1.3, because the check for an open transaction ran in between. Fixed for tools that may write. On a read-only tool the escape check can't be left out, so there it stays 1 (README).
 - **Found:** stderr has the console's code page on Windows, so the notice's dash came out broken. The notice is ASCII now.
@@ -252,7 +252,12 @@ Built (2026-12-23).
 ### M3.3: Docs, packaging, exit check, release
 
 - [x] **README** (§8 Docs, 2026-12-23): quick start; config reference; Claude Code setup, directly and through MeowHub; security notes (read-only is a guardrail, masking limits, the §5.3 gate and D-24, NTLM caveats); **"Use with MeowHub"**: MH-1, MH-1a (only long, random passwords in `secretEnv`), MH-3 with MeowHub's change classes, MH-6 (60 s tool timeout).
-- [ ] **MeowHub exit check** (FR-12 AC, manual): a MeowHub Debug build on a scratch data folder; every FR-12 AC item checked and recorded here, with the MeowHub commit used. Re-check FR-12.1 against that commit first (A-10).
+- [x] **MeowHub exit check** (FR-12 AC, manual): a MeowHub Debug build on a scratch data folder; every FR-12 AC item checked and recorded here, with the MeowHub commit used. Re-check FR-12.1 against that commit first (A-10).
+  - Passed, by the owner (2026-12-23), on the owner's own MeowHub, installed v0.3.0 (`72a99a7`), instead of a Debug build. FR-12.1 was re-checked against that commit right after.
+  - Seen in the audit file and MeowHub's server log: the 3 tools used from Claude Code; started with the database stopped, 3 tools listed, then `SOURCE_UNAVAILABLE` after 15.5 s; stopped after 10 idle minutes with "Stopped."; "no change" at the next start; the DSN with `***`.
+  - Not seen in those logs: a call that times out. That is covered by the host test (M1.5), which passed again the same day.
+  - Start-up on this laptop (i7-11390H), installed tool, 12 runs: median 893 ms, 653 to 1,256 ms. MeowHub's log shows about 2 to 3 s from "Starting" to "Started" (cold, with its own handshake).
+  - The `kiri` database was made again on this machine by a new seed script (241,222 rows, 11 tables), kept outside the repo with its config. All 1,071 tests passed here too; the 3 explicit latency tests were not run.
 - [ ] **§11.2 release acceptance**, each item recorded with how it was checked. Tag `v1.0.0`, GitHub release with the tool package.
 
 ### M4: `integrated` and `ntlm` (gated)

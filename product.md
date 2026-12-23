@@ -29,6 +29,7 @@
 | v1.0.8 | Settled while building M1.3 (SQL Server): the escape check runs after each statement (FR-4.1); a statement that writes, or that runs in an open transaction, is not cancelled at the row limit (FR-4.2); row counts from `sys.partitions`, which a read-only login can read, and the exact `search_objects` shapes (FR-2.4); one time limit for the whole call (FR-4.3); an open transaction is rolled back at the end of a call (FR-2.3); `--validate` exits with 1 when a source can't be reached (FR-7) |
 | v1.0.9 | Settled while building M1.4 (PostgreSQL): on a read-only tool each statement has its own `READ ONLY` transaction (FR-4.1); a `SELECT` that writes through a function is not cancelled at the row limit (FR-4.2); the server-side time limit is set for the session (FR-4.3); values come as the server writes them (FR-4.4); `sslrootcert` is always checked, GSS encryption is off (FR-1.2); extensions' objects are left out of `search_objects` (FR-2.4); no `COPY` to or from the client (FR-2.3) |
 | v1.0.10 | Settled while building M3.1 and M3.2. **Masking (FR-10.4):** how each driver tells a column's origin (spike S4), what matches by name only, `Masking.Enabled` no longer refused, the notice in ASCII (stderr has the console's code page on Windows). The 10% limit is missed on SQL Server on a fast local database. **Audit (FR-11):** a file per process, `eventId` is a UUIDv7, when a `config_error` can be recorded. `@@ROWCOUNT` (FR-2.3) |
+| v1.0.11 | **D-26:** SQL Server is excepted from the 10% masking latency limit (FR-10 AC). **MeowHub re-check** against `72a99a7` (v0.3.0): what MeowQuery relies on is unchanged; secrets are found in more escaped forms, a slow answer begins after 5 s, Omni and `_fields` moved from M8 to M12, and `_fields` can be turned off per server (O-7 answered). O-5 closed. The package is portable, not ReadyToRun (§5.1, §8), as built since M1.5 |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -158,7 +159,7 @@ v1.0 is built in milestones, in order of value to its one user. v1.0 is released
 | **M3 — Safety, then v1.0 release** | Masking | **Best-effort**: `pii` preset + explicit rules + `Exclude`, applied to result columns |
 | | Audit | **Minimal**: JSONL file with rotation and retention, fail-open |
 | | Docs, MeowHub | README with "Use with MeowHub" (MH-1, MH-1a, MH-3, MH-6), MeowHub exit check (FR-12 AC) |
-| | Distribution | .NET tool package installed from a local feed (`dotnet tool install -g --add-source`), ReadyToRun |
+| | Distribution | .NET tool package installed from a local feed (`dotnet tool install -g --source`), portable |
 | **M4 — Company SQL Server (gated, D-22)** | SQL Server auth | `integrated`, `ntlm` (Windows only) |
 | **M5 — Optional** | Engines, extras | SQLite connector, `--demo` with a bundled SQLite sample DB |
 
@@ -721,7 +722,7 @@ Precedence (v1.0): rules, then preset. v1.1 inserts database classification betw
 - [ ] Each strategy produces the specified output. `hash` gives the same result across calls and restarts.
 - [ ] `Exclude[]` entries are never masked by the preset.
 - [ ] Masked values never appear in the audit log or stderr logs.
-- [ ] Masking adds ≤ 10% latency on a 1,000-row × 20-column result. (PostgreSQL: met. SQL Server: about 1.3 ms more, for asking where the columns come from, which is 23% of a 6 ms call to a local container. Numbers in `plan.md` M3.1.)
+- [ ] Masking adds ≤ 10% latency on a 1,000-row × 20-column result, SQL Server excepted (D-26). (PostgreSQL: met. SQL Server: about 1.3 ms more, for asking where the columns come from, which is 23% of a 6 ms call to a local container. Numbers in `plan.md` M3.1.)
 
 **AC — v1.1**
 - [ ] In strict mode, a bypass corpus of ≥ 50 patterns per engine is blocked or masked.
@@ -805,24 +806,24 @@ MeowHub is the owner's Windows workspace app. Its MCP gateway can run a local st
 
 **FR-12.1 MeowHub behaviour that affects MeowQuery [Fact]**
 
-Source: the MeowHub repo at commit `fac3957` (2026-12-22; M5 and M6 done, v0.2.0 released after M5): `docs/design/mcp-gateway.md` §5.2, §6, §9, §10; `docs/product/mcp.md` (MC-9, MC-11, MC-18, MC-20, MC-21); `docs/plan/M4b.md`; `docs/spikes/m4b-stdio.md`; `src/MeowHub.Mcp/Runtime/{ToolPipeline,StdioProcessHost,StdioCommand,SecretMasker,GatewayOptions}.cs`; `src/MeowHub.Mcp/Registry/{Names,Diffs}.cs`. First checked at `036e01b`, then at `9fa3740`. The re-check at `fac3957` read the commits, docs and the code concerned; MeowHub's tests were not run.
+Source: the MeowHub repo at commit `72a99a7` (2026-12-23; v0.3.0, M8 done, M9 under way): `docs/design/mcp-gateway.md` §5.2, §6, §9, §10; `docs/product/mcp.md` (MC-9, MC-11, MC-18, MC-20, MC-21); `docs/plan/M4b.md`; `docs/spikes/m4b-stdio.md`; `src/MeowHub.Mcp/Runtime/{ToolPipeline,StdioProcessHost,StdioCommand,SecretMasker,GatewayOptions}.cs`; `src/MeowHub.Mcp/Registry/{Names,Diffs}.cs`. First checked at `036e01b`, then at `9fa3740` and `fac3957`. The re-check at `72a99a7` read the changes since `fac3957` to the docs and the code concerned; MeowHub's tests were not run.
 
 | Area | MeowHub behaviour |
 |---|---|
 | Launch | Starts its own `Process` in a Job Object of its own, never elevated. A bare command is resolved on `PATH` with `PATHEXT`. A `.cmd`/`.bat` runs through `cmd.exe` and **refuses arguments containing `" & \| < > ^ % ! ( )`**. The working folder defaults to the user's profile. The environment is MeowHub's own, plus the config's `env`, plus `secretEnv` values read from its vault |
 | Discovery | Import runs a separate short-lived process for `tools/list`. Every later start lists the tools again and diffs them. **New tools start disabled.** Removed tools are marked "gone upstream". Changes are classed as follows:<br>• **non-breaking**, applied by itself: a new optional parameter.<br>• **description**, held for approval while the approved version keeps running: a changed name, title, description or annotations, or changed text in the schema (`description`, `title`, `examples`, `default`, `$comment`).<br>• **breaking**, held and the tool marked stale: a parameter removed or retyped, or a new required parameter |
 | Lifecycle | Started on the first call (start timeout 60 s). Stopped after 10 idle minutes (checked every 30 s). **Stop = the client is disposed (pending calls cancelled), stdin closed, then 2 s grace, then the job is killed.** After a crash, backoff of 1 s, 5 s and 30 s, then Failed. **At most 8 servers run at once:** a ninth start stops an idle one, and when none is idle the call fails with "8 local servers are busy already". The 8 and the 10 minutes are fixed values, not settings |
-| Tool timeout | **30 s by default**. It can be overridden per tool (1 s to 10 min) |
+| Tool timeout | **30 s by default**. It can be overridden per tool (1 s to 10 min). Claude Code drops a call after 60 s without a byte, so MeowHub begins the answer after 5 s and a longer tool timeout works. A client that drops the connection cancels the call |
 | Response cap | **25,000 tokens** (text characters / 4). A response over the cap is cut and returned as an `isError` text |
 | Content | Text blocks, `structuredContent` and `isError` pass through. Images and audio are replaced by a note |
 | Destructive audit | A tool whose `readOnlyHint` is not `true` and whose `destructiveHint` is not `false` is audited (started and finished rows). If the audit row can't be written, the call is refused |
 | Retries / breaker | They live in the HTTP client, so they don't apply to stdio servers |
 | Names | Tool names are normalized: characters outside `[A-Za-z0-9_-]` become `_`, `__` is collapsed (it separates server and tool), and `_`/`-` are trimmed from the ends. Claude Code sees `mcp__<server>__<tool>`, at most 64 characters. A longer tool name is **cut and given a 6-character hash suffix**, not refused. A MeowHub server name is at most 12 characters, which leaves 45 characters for the tool name |
 | Logs | stderr goes to a per-server log (1 MB, one rotation, lines cut at 4,000 characters after masking) with vault secrets masked |
-| Secret masking in results | Every `secretEnv` value, **of any length**, is replaced by `••••` in each result's text, also in its URL-, JSON- and base64-encoded forms. An import from Claude Code ticks only likely secrets, by name (`PASSWORD`, `TOKEN`, `KEY`…) or value (a password in a URL or connection string, a long random key); the user can change each tick (M4b D7, changed 2026-12-22). If one is put in the vault anyway, a short or common value (a user name, port or database name) therefore changes query data and SQL text in results, and can break the JSON |
+| Secret masking in results | Every `secretEnv` value, **of any length**, is replaced by `••••` in each result's text, also in its base64 form, and as a URL, JSON or HTML may escape either. An import from Claude Code ticks only likely secrets, by name (`PASSWORD`, `TOKEN`, `KEY`…) or value (a password in a URL or connection string, a long random key); the user can change each tick (M4b D7, changed 2026-12-22). If one is put in the vault anyway, a short or common value (a user name, port or database name) therefore changes query data and SQL text in results, and can break the JSON |
 | Client identity | `clientInfo.name` is always `MeowHub`, with MeowHub's version. The end client's name (Claude Code, the Playground) goes in each call's `_meta` as `meowhub/client` |
 | Protocol | MCP C# SDK 2.4.1 client. Negotiates `2026-07-28` with SDK servers |
-| Coming in M8 / M10 (not built) | **M8:** one Omni entry (`/mcp`) becomes the default. Claude Code then sees 4 meta-tools, finds tools by FTS5 search over name and description, and the 64-character limit no longer applies. Every tool also gets a `_fields` projection argument (paths such as `items[].id`), and MeowHub's cap message points to it. **M10:** code mode sees only read-only tools by default, and `tools/list_changed` is pushed to clients |
+| Coming in M12 / M10 (not built) | **M12** (was M8 until 2026-12-22): one Omni entry (`/mcp`) becomes the default. Claude Code then sees 4 meta-tools, finds tools by FTS5 search over name and description, and the 64-character limit no longer applies. Every tool also gets a `_fields` projection argument (paths such as `items[].id`), and MeowHub's cap message points to it; it can be turned off per server or tool (MC-21, which names MeowQuery). **M10:** code mode sees only read-only tools by default, and `tools/list_changed` is pushed to clients |
 
 On this machine `dnx` is `C:\Program Files\dotnet\dnx.cmd` **[Fact]**, so a `dnx` launch goes through MeowHub's `.cmd` path above.
 
@@ -925,8 +926,8 @@ Descriptions are kept short to meet the token budget (G2). The final wording is 
 |---|---|
 | **Platform** | .NET 10 LTS **[D-2]**. Windows is the primary platform (the owner's machine). Linux and macOS are supported except for `ntlm`, and checked by the Linux CI job |
 | **License** | MIT **[D-7]**. Dependencies must be MIT-compatible, checked in CI |
-| **Distribution** | v1.0: a .NET tool package (`meowquery`), ReadyToRun, installed from a local feed. Later, on demand (§5.1): NuGet (`dnx MeowQuery`, `dotnet tool install -g MeowQuery`), self-contained single-file binaries (win-x64, linux-x64, osx-arm64), MCP registry `server.json` entry **[Proposal]** |
-| **Startup** | ≤ 1 s from process start to the `initialize` answer. No database I/O at startup (FR-1.4). ReadyToRun builds. Native AOT is not a v1 goal |
+| **Distribution** | v1.0: a .NET tool package (`meowquery`), portable, installed from a local feed. Not ReadyToRun: that needs a package per platform, which installs a `.cmd` instead of the `.exe` that MeowHub needs. Later, on demand (§5.1): NuGet (`dnx MeowQuery`, `dotnet tool install -g MeowQuery`), self-contained single-file binaries (win-x64, linux-x64, osx-arm64), MCP registry `server.json` entry **[Proposal]** |
+| **Startup** | ≤ 1 s from process start to the `initialize` answer. No database I/O at startup (FR-1.4). Native AOT is not a v1 goal |
 | **Performance** | Tool overhead (excluding DB time) ≤ 10 ms p95 for a 1,000-row result. Rows are streamed and never materialized beyond `MaxRows + 1` |
 | **Token efficiency** | 3 default tools ≤ 400 tokens per source, enforced by a CI gate. Compact row encoding |
 | **Concurrency** | Concurrent tool calls are safe. Per-source pool limits. SQLite writes are serialized |
@@ -1072,6 +1073,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | D-23 | **Test databases run in Docker (Kiri) on the owner's machine** through Testcontainers, and on the Linux CI runner (2026-12-21) | §10 |
 | D-24 | Some of the company's databases hold real PII. **A company database is added as a source only after the owner confirms it holds none.** The databases planned for testing hold none (2026-12-21) | §3, §5.3 |
 | D-25 | **The first real database is a SQL Server one** (`sql` auth), so M1.3 comes before M1.4 (2026-12-22). Which database is still open (`plan.md` Q2) | §11.1 |
+| D-26 | **SQL Server may exceed the 10% masking latency limit.** The extra time, about 1.3 ms a call on a local container, is the round trip that asks where the columns come from. Matching by the result's column names alone would save it, but `SELECT email AS x` would no longer be masked (2026-12-23) | FR-10 |
 
 ### 13.2 Assumptions
 | ID | Assumption |
@@ -1083,7 +1085,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | A-7 | A custom lexer is enough for v1.0 read-only classification. Strict masking (v1.1) may need a real parser. |
 | A-8 | The v1.0 delivery plan (§11.1) is an estimate for the owner working 10–15 h a week, not a commitment. M1–M3 come to about 10–12 weeks. |
 | A-9 | The `pii` preset pattern list (FR-10.2) is a starting point, to be refined from use. |
-| A-10 | MeowHub's behaviour in FR-12.1 is as of commit `fac3957` (2026-12-22; M5 and M6 done). The tool timeout is a per-tool setting. The 8-server limit, the 10-minute idle stop, the 2 s stop grace and the 25,000-token cap are fixed in code but may change. M8 (Omni, `_fields`) changes how Claude Code reaches MeowQuery. FR-12 is checked again against the MeowHub version current at release. |
+| A-10 | MeowHub's behaviour in FR-12.1 is as of commit `72a99a7` (2026-12-23; v0.3.0, M8 done). The tool timeout is a per-tool setting. The 8-server limit, the 10-minute idle stop, the 2 s stop grace and the 25,000-token cap are fixed in code but may change. M12 (Omni, `_fields`) changes how Claude Code reaches MeowQuery. FR-12 is checked again against the MeowHub version current at release. |
 
 ### 13.3 Risks
 | ID | Risk | Mitigation |
@@ -1109,9 +1111,9 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | O-2 | Which PostgreSQL label provider do teams use, if any (`anon`, `sepgsql`, none)? This sets the FR-10.6 defaults | v1.1 |
 | O-3 | Team pilot exit criteria and success targets (§11.3), if a team pilot happens. Owner: product owner | Before such a pilot |
 | O-4 | ~~Which engines come first~~ **Closed (2026-12-21):** SQL Server first (the company's, through NTLM, in M4; `sql` auth on dev databases in M1), then PostgreSQL. SQLite is optional (M5) | — |
-| O-5 | Does MeowHub's SDK client send `notifications/cancelled` when its tool timeout fires? **Yes [Fact]:** since `fac3957`, a MeowHub test shows a timed-out call is cancelled at the server. Still to verify: that MeowQuery then stops the query in the database (the MH test) | M1 (MeowHub test) |
+| O-5 | Does MeowHub's SDK client send `notifications/cancelled` when its tool timeout fires? **Yes [Fact]:** since `fac3957`, a MeowHub test shows a timed-out call is cancelled at the server. MeowQuery then stops the query in the database (the MeowHub host test, `plan.md` M1.5) | Closed |
 | O-6 | Should MeowHub forward the end client's name (e.g. in `_meta`) so that MeowQuery's audit can record it? **Closed (2026-12-22):** MeowHub sends it in `_meta` as `meowhub/client` since `fac3957`; the audit records it as `endClient` (FR-11.2) | Closed |
-| O-7 | MeowHub M8 adds a `_fields` projection argument (paths such as `items[].id`) to every tool, and its cap message points to it. MeowQuery's compact rows (`columns` + arrays) cannot be projected by column name, so `_fields` only costs schema tokens here. Options: MeowHub lets projection be turned off per server or tool (proposed to MeowHub 2026-12-21), or MeowQuery's README says to choose columns in SQL. Re-check FR-12 when M8 ships | MeowHub M8 |
+| O-7 | MeowHub M12 (was M8) adds a `_fields` projection argument (paths such as `items[].id`) to every tool, and its cap message points to it. MeowQuery's compact rows (`columns` + arrays) cannot be projected by column name, so `_fields` only costs schema tokens here. **Answered:** MeowHub will let projection be turned off per server or tool, and its cap message then says to narrow the query (its MC-21, planned). Re-check FR-12 when M12 ships | MeowHub M12 |
 
 ### 13.5 Decision triggers (when to revisit)
 - **Someone wants to use MeowQuery against real PII:** block it until v1.1 strict masking ships (§5.3).
@@ -1133,6 +1135,6 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 - MCP Toolbox for Databases: https://github.com/googleapis/mcp-toolbox. Docs: https://mcp-toolbox.dev (configuration; sources `postgres`, `mssql`, `sqlite`; tools; authentication; telemetry).
 - Model Context Protocol: https://modelcontextprotocol.io
 - MCP C# SDK: https://github.com/modelcontextprotocol/csharp-sdk
-- MeowHub (local repo `D:\Repository\MeowHub`, commit `fac3957`, first checked at `036e01b`): `docs/design/mcp-gateway.md`, `docs/product/mcp.md`, `docs/product/milestones.md`, `docs/plan/M4b.md`, `docs/spikes/m4b-stdio.md`, `src/MeowHub.Mcp/Runtime/ToolPipeline.cs`, `StdioProcessHost.cs`, `StdioCommand.cs`, `SecretMasker.cs`, `GatewayOptions.cs`, `src/MeowHub.Mcp/Registry/Names.cs`, `Diffs.cs`, `src/MeowHub.Mcp/Connectors/Stdio/StdioConnector.cs`
+- MeowHub (local repo `D:\Repository\MeowHub`, commit `72a99a7`, first checked at `036e01b`): `docs/design/mcp-gateway.md`, `docs/product/mcp.md`, `docs/product/milestones.md`, `docs/plan/M4b.md`, `docs/spikes/m4b-stdio.md`, `src/MeowHub.Mcp/Runtime/ToolPipeline.cs`, `StdioProcessHost.cs`, `StdioCommand.cs`, `SecretMasker.cs`, `GatewayOptions.cs`, `src/MeowHub.Mcp/Registry/Names.cs`, `Diffs.cs`, `src/MeowHub.Mcp/Connectors/Stdio/StdioConnector.cs`
 
 > Research note: the DBHub and MCP Toolbox facts above come from their public README and documentation as read on 2026-12-21. They were not verified against source code. Items there marked as unverified were deliberately not relied on.
