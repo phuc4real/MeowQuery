@@ -8,7 +8,7 @@ using MeowQuery.Core.Sql;
 namespace MeowQuery.Core.Tools;
 
 /// <summary>From a tool call to its source's connector: checks the arguments, then the SQL (layer 1), then runs it.</summary>
-/// <param name="connect">Makes a source's connector, once, at its first call. Null: the engine or its authentication isn't built yet.</param>
+/// <param name="connect">Makes a source's connector, once, at its first call. Null: the engine isn't built yet.</param>
 public sealed class ToolDispatcher(MeowQueryConfig config, Func<SourceConfig, IDbConnector?> connect)
 {
     private readonly MaskingEngine? _masking = MaskingEngine.For(config.Masking);
@@ -53,6 +53,5 @@ public sealed class ToolDispatcher(MeowQueryConfig config, Func<SourceConfig, ID
 
     public IDbConnector? Connector(string sourceId) => _connectors[sourceId].Value;
 
-    public static string NotBuilt(SourceConfig source) =>
-        source.Engine == DbEngine.SqlServer ? $"Authentication '{source.Authentication.ToString().ToLowerInvariant()}' is not built yet." : $"{source.Engine.Name()} sources are not built yet.";
+    public static string NotBuilt(SourceConfig source) => $"{source.Engine.Name()} sources are not built yet.";
 }

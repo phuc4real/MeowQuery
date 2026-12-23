@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Spike S5 (plan.md M4): SQL Server with explicit domain credentials (NTLM) from a machine outside the domain; see
+       docs/spikes/ntlm.md. Run: s5 (a made-up server, no network), or s5 <host[,port]> <database> <DOMAIN\user>, which asks for
+       the password and only reads. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>s5</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../tests/MeowQuery.Integration.Tests/FakeNtlmServer.cs" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="7.0.1" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="9.0.23" />
+  </ItemGroup>
+
+</Project>

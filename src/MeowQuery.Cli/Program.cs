@@ -104,7 +104,7 @@ bool Accepts(SourceConfig source) => source.Engine == DbEngine.SqlServer ? SqlSe
 IDbConnector? Connect(SourceConfig source) =>
     !IsBuilt(source) ? null : source.Engine == DbEngine.SqlServer ? new SqlServerConnector(source, config.Defaults) : new PostgresConnector(source, config.Defaults);
 
-static bool IsBuilt(SourceConfig source) => source is { Engine: DbEngine.SqlServer, Authentication: SqlServerAuth.Sql } or { Engine: DbEngine.PostgreSql };
+static bool IsBuilt(SourceConfig source) => source.Engine is DbEngine.SqlServer or DbEngine.PostgreSql;
 
 static int Fail(IEnumerable<string> reasons)
 {

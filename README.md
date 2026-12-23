@@ -1,6 +1,6 @@
 # MeowQuery
 
-A local MCP server (stdio) that lets a coding agent read a database's schema, run queries and see execution plans, with read-only guardrails, best-effort masking of personal data, and an audit log. C# / .NET 10, for SQL Server (`sql` authentication) and PostgreSQL 13 or later.
+A local MCP server (stdio) that lets a coding agent read a database's schema, run queries and see execution plans, with read-only guardrails, best-effort masking of personal data, and an audit log. C# / .NET 10, for SQL Server and PostgreSQL 13 or later.
 
 `product.md` has the requirements, `plan.md` the progress.
 
@@ -82,7 +82,20 @@ SQL is split into statements at each `;`. On SQL Server everything from a `DECLA
 - **Read-only is a guardrail, not a permission boundary.** `ReadOnly` or `--readonly` refuses SQL that isn't known to be a read, and runs the rest in a transaction that is rolled back (SQL Server) or `READ ONLY` (PostgreSQL). Use a login that can only read wherever it matters.
 - **Without `ReadOnly`, the agent can change data.** There is no confirmation in MeowQuery.
 - **Passwords** come from `${VAR}`. They are replaced by `***` in MeowQuery's messages, log and audit log.
-- **Windows authentication** (`integrated`, `ntlm`) and SQLite are not built yet: calls to such a source fail.
+- **SQLite** is not built yet: calls to such a source fail.
+
+### Windows authentication (SQL Server)
+
+- **`integrated`** connects as the Windows user that runs MeowQuery: `sqlserver://host/database?authentication=integrated`. Prefer it on a machine in the domain: it can use Kerberos.
+- **`ntlm`** connects with a domain account from a Windows machine outside the domain, as `runas /netonly` does. Windows only:
+
+  ```json
+  { "Id": "dev", "Type": "sqlserver", "Host": "sql01.corp.example", "Database": "app", "Authentication": "ntlm", "Domain": "CORP", "User": "jdoe", "Password": "${AD_PASSWORD}" }
+  ```
+
+  - NTLM is an old protocol that Microsoft is phasing out, and some domains block it. Leave `Encrypt` on.
+  - **A wrong password counts towards the domain's lockout.** After a refused login MeowQuery doesn't try that source again for 5 minutes; a restart does.
+  - `AD_PASSWORD` is the password of a person's account. Keep it in MeowHub's vault rather than in a client's config, which is plain text.
 
 ### Masking
 
@@ -156,7 +169,7 @@ A setting comes from a flag, or else from an environment variable `MEOWQUERY__Se
 A source has an `Id` (at most 24 lower-case letters and digits, with single `_` or `-` between them), and may have a `Description` for the agent, `MaxRows` and `MaxPoolSize` (10). It says where to connect in one of three ways:
 
 - **`Dsn`**: `sqlserver://user:${PASSWORD}@host:1433/database?encrypt=true&trustServerCertificate=true` or `postgres://user:${PASSWORD}@host:5432/database?sslmode=verify-full&sslrootcert=ca.pem&search_path=app`. A password written out must be percent-encoded, one from `${VAR}` not.
-- **Fields**: `Type` (`sqlserver`, `postgres`), `Host`, `Port`, `Database`, `User`, `Password`. For SQL Server also `Encrypt`, `TrustServerCertificate`, `InstanceName`, `ApplicationIntent`. For PostgreSQL also `SslMode` (`disable`, `require`, `verify-ca`, `verify-full`), `SslRootCert`, `SearchPath`.
+- **Fields**: `Type` (`sqlserver`, `postgres`), `Host`, `Port`, `Database`, `User`, `Password`. For SQL Server also `Authentication` (`sql`, `integrated`, `ntlm`), `Domain`, `Encrypt`, `TrustServerCertificate`, `InstanceName`, `ApplicationIntent`. For PostgreSQL also `SslMode` (`disable`, `require`, `verify-ca`, `verify-full`), `SslRootCert`, `SearchPath`.
 - **`ConnectionString`** with `Type`: the driver's own.
 
 `meowquery --help` lists the flags. `--dsn` with `--id` replaces the config file for one source; put a DSN that holds a password in `MEOWQUERY_DSN` instead, since other programs can see the arguments. The log goes to stderr and has no SQL or data in it.

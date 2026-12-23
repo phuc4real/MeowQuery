@@ -15,6 +15,7 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
 {
     private const int CommandTimeoutError = -2;
     private readonly string _connectionString = ConnectionString(source, defaults);
+    private readonly DomainLogin? _domainLogin = source.Authentication == SqlServerAuth.Ntlm ? new DomainLogin(source) : null;
     private volatile bool _versionChecked;
 
     /// <summary>Whether the driver takes the source's settings, a raw ConnectionString above all. Doesn't connect.</summary>
@@ -362,7 +363,7 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
         var connection = new SqlConnection(_connectionString);
         try
         {
-            await connection.OpenAsync(ct).ConfigureAwait(false);
+            await (_domainLogin?.OpenAsync(connection, ct) ?? connection.OpenAsync(ct)).ConfigureAwait(false);
             if (!_versionChecked) await CheckVersionAsync(connection, ct).ConfigureAwait(false);
             return connection;
         }
@@ -372,7 +373,7 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
             ct.ThrowIfCancellationRequested();
             // InvalidOperationException: every connection of the pool is in use.
             if (e is SqlException or InvalidOperationException)
-                throw new ToolException(ErrorCodes.SourceUnavailable, $"Cannot connect to source '{source.Id}' ({source}): {(e is SqlException s ? Describe(s) : e.Message)}", e);
+                throw new ToolException(ErrorCodes.SourceUnavailable, $"Cannot connect to source '{source.Id}' ({source}): {(e is SqlException s ? Describe(s) : e.Message)}{(DomainLogin.IsRefused(e) && _domainLogin is not null ? " Check Domain, User and Password." : "")}", e);
             throw;
         }
     }
@@ -404,8 +405,20 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
             // A port says all that an instance name would be looked up for.
             builder.DataSource = source.Port is { } port ? $"{source.Host},{port}" : source.InstanceName is { } instance ? $@"{source.Host}\{instance}" : source.Host;
             if (source.Database is not null) builder.InitialCatalog = source.Database;
-            builder.UserID = source.User;
-            builder.Password = source.Password;
+            if (source.Authentication == SqlServerAuth.Sql)
+            {
+                builder.UserID = source.User;
+                builder.Password = source.Password;
+            }
+            else builder.IntegratedSecurity = true;
+            if (source.Authentication == SqlServerAuth.Ntlm)
+            {
+                // SqlClient keeps a pool for each connection string and Windows user, and DomainLogin's tokens all count as the
+                // user of this process: without a string of its own a source gets connections logged in as another's account (S5).
+                builder.ApplicationName = $"MeowQuery ({source.Id})";
+                // A reconnect inside a command would not be impersonated.
+                builder.ConnectRetryCount = 0;
+            }
             if (source.Encrypt is { } encrypt) builder.Encrypt = encrypt ? SqlConnectionEncryptOption.Mandatory : SqlConnectionEncryptOption.Optional;
             if (source.TrustServerCertificate is { } trust) builder.TrustServerCertificate = trust;
             if (source.ReadOnlyIntent) builder.ApplicationIntent = ApplicationIntent.ReadOnly;

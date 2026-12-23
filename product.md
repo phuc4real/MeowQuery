@@ -30,6 +30,7 @@
 | v1.0.9 | Settled while building M1.4 (PostgreSQL): on a read-only tool each statement has its own `READ ONLY` transaction (FR-4.1); a `SELECT` that writes through a function is not cancelled at the row limit (FR-4.2); the server-side time limit is set for the session (FR-4.3); values come as the server writes them (FR-4.4); `sslrootcert` is always checked, GSS encryption is off (FR-1.2); extensions' objects are left out of `search_objects` (FR-2.4); no `COPY` to or from the client (FR-2.3) |
 | v1.0.10 | Settled while building M3.1 and M3.2. **Masking (FR-10.4):** how each driver tells a column's origin (spike S4), what matches by name only, `Masking.Enabled` no longer refused, the notice in ASCII (stderr has the console's code page on Windows). The 10% limit is missed on SQL Server on a fast local database. **Audit (FR-11):** a file per process, `eventId` is a UUIDv7, when a `config_error` can be recorded. `@@ROWCOUNT` (FR-2.3) |
 | v1.0.11 | **D-26:** SQL Server is excepted from the 10% masking latency limit (FR-10 AC). **MeowHub re-check** against `72a99a7` (v0.3.0): what MeowQuery relies on is unchanged; secrets are found in more escaped forms, a slow answer begins after 5 s, Omni and `_fields` moved from M8 to M12, and `_fields` can be turned off per server (O-7 answered). O-5 closed. The package is portable, not ReadyToRun (§5.1, §8), as built since M1.5 |
+| v1.0.12 | Settled while building M4 (FR-1.6, spike S5): SqlClient's pool can't tell two `ntlm` sources apart by itself, so each has its own connection string; no reconnect inside a command; after a login the domain refused, no new try for 5 minutes, against account lockout |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -241,8 +242,9 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 - **Mechanism:**
   - Call `LogonUser(…, LOGON32_LOGON_NEW_CREDENTIALS, LOGON32_PROVIDER_WINNT50)`. This works like `runas /netonly`: the credentials are used only for outbound network authentication.
   - Open connections inside `WindowsIdentity.RunImpersonated`, with `Integrated Security=true`.
-  - One token per source, disposed on shutdown.
-- **Pooling:** an `ntlm` source's connections are never shared with other sources or identities.
+  - One token per source, kept until the process ends.
+- **Pooling:** an `ntlm` source's connections are never shared with other sources or identities. SqlClient keys its pools by connection string and Windows user, and such tokens all count as the process's own user, so each source's `Application Name` holds its `Id` (spike S5). `ConnectRetryCount=0`, since a reconnect inside a command would not be impersonated.
+- **Lockout:** a refused password counts towards the domain's lockout policy. Until a login has worked, logins go one at a time, and after a refused one (error 18452) calls fail with `SOURCE_UNAVAILABLE` for 5 minutes without a new try. This is an exception to "the next call tries again" (FR-1.4).
 - **Non-Windows:** on Linux or macOS, `ntlm` fails startup with "`ntlm` is supported on Windows only; use `integrated` (Kerberos) or `sql`."
 - **Security:**
   - NTLM is a legacy protocol that Microsoft has announced it will deprecate. The docs recommend Kerberos (`integrated`) where possible.

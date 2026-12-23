@@ -1,6 +1,6 @@
 # Plan: MeowQuery v1.0 (Personal)
 
-> Builds v1.0 of `product.md` (PRD v1.0.11): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
+> Builds v1.0 of `product.md` (PRD v1.0.12): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
 > Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). Next: M4 when its gate opens (Q1), M5 optional.
@@ -271,10 +271,11 @@ Built (2026-12-23).
 
 Starts when Q1 is answered: the company SQL Server is reachable with an AD account, and a target database is confirmed to hold no real PII (D-22, D-24).
 
-- [ ] **NTLM spike** (`docs/spikes/ntlm.md`): `LogonUser(LOGON32_LOGON_NEW_CREDENTIALS, LOGON32_PROVIDER_WINNT50)` with `DOMAIN\user`, then `WindowsIdentity.RunImpersonated` around `SqlConnection.OpenAsync` with `Integrated Security=true`. Check: `SELECT SUSER_SNAME()` returns `DOMAIN\user`; two sources with different accounts in one process each see their own; the pool doesn't mix identities; the identity flows through `async`; what a wrong password gives and how long it takes. Decide pooling on or `Pooling=false` (R-4), and go / no-go (§13.5).
-- [ ] `integrated` (FR-1.5) and `ntlm` (FR-1.6): one `LogonUser` token per source, disposed on stop; warning for `ntlm` with `encrypt=false`; `dbPrincipal` in the audit.
+- [x] **NTLM spike S5** (`docs/spikes/ntlm.md`; done 2026-12-23, go): `LogonUser(LOGON32_LOGON_NEW_CREDENTIALS, LOGON32_PROVIDER_WINNT50)` with `DOMAIN\user`, then `WindowsIdentity.RunImpersonated` around `SqlConnection.OpenAsync` with `Integrated Security=true`. Check: `SELECT SUSER_SNAME()` returns `DOMAIN\user`; two sources with different accounts in one process each see their own; the pool doesn't mix identities; the identity flows through `async`; what a wrong password gives and how long it takes. Decide pooling on or `Pooling=false` (R-4), and go / no-go (§13.5).
+- [x] `integrated` (FR-1.5) and `ntlm` (FR-1.6): one `LogonUser` token per source, kept until the process ends; warning for `ntlm` with `encrypt=false`; `dbPrincipal` in the audit.
+  - Built 2026-12-23. 1,074 tests pass on Windows, 3 of them new. `integrated` was tried on a LocalDB instance made for it, with `--validate`. The spike logged in to a company server through NTLM (S5, part 2). MeowQuery itself connected to the same server with `--validate`. Left: the 3 tools on it, directly and through MeowHub, whose database the owner confirmed to hold no real PII (2026-12-23).
 - [ ] Company sources set `ReadOnly: true` (R-13).
-- Tests: FR-1 AC for `integrated` and `ntlm`, by hand on the owner's laptop, recorded here. Unit tests for the token handling, with the Win32 calls behind an interface.
+- Tests: FR-1 AC for `integrated` and `ntlm`, by hand on the owner's laptop, recorded here. The token handling is tested against a made-up server that notes which account logs in (`FakeNtlmServer`, Windows only), with the real Win32 calls.
 
 ### M5: SQLite and `--demo` (optional)
 
