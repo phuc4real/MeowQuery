@@ -60,7 +60,7 @@ public sealed class SqlServerConnectionTests(SqlServerFixture server)
     public async Task The_call_after_a_failure_tries_again_at_once()
     {
         var password = "Rd-" + Guid.NewGuid().ToString("N") + "-A1";
-        var login = "l_" + Guid.NewGuid().ToString("N");
+        var login = "mq_l_" + Guid.NewGuid().ToString("N");
         var db = new TestDatabase(new SqlConnectionStringBuilder(server.AdminConnectionString) { InitialCatalog = "master", UserID = login, Password = password }.ConnectionString);
         Assert.Equal("SOURCE_UNAVAILABLE", (await db.SqlAsync("SELECT 1")).Code());
         await server.CreateLoginAsync(login, password);

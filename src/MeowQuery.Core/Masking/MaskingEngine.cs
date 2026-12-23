@@ -11,11 +11,12 @@ public sealed record ColumnOrigin(string Schema, string Table, string Column, bo
     public override string ToString() => $"{Schema}.{Table}.{Column}";
 }
 
-/// <summary>Finds the columns to mask (FR-10): the most specific rule, or else the <c>pii</c> preset unless excluded. Best-effort
-/// in v1.0: an expression such as UPPER(email) has no origin, and is matched only by the name it has in the result.</summary>
+/// <summary>Finds the columns to mask (FR-10): the most specific rule, or else the <c>pii</c> preset unless excluded. An expression
+/// such as UPPER(email) has no origin, and is matched only by the name it has in the result: strict mode refuses it before it runs.</summary>
 public sealed class MaskingEngine
 {
-    public const string Notice = "Masking is best-effort in v1.0: do not use with real PII.";
+    public const string BestEffortNotice = "Masking.Mode is best-effort: expressions and conditions can show masked values, so do not use it with real PII.";
+    public const string StrictNotice = "Masking is a guardrail, not access control: also limit the login in the database (column permissions, views) where there is real PII.";
 
     /// <summary>FR-10.2, written without '_', '-' and spaces, as the names are compared.</summary>
     private static readonly (string[] Names, string[] Endings, MaskingStrategy Strategy, int First, int Last)[] Pii =
@@ -37,6 +38,7 @@ public sealed class MaskingEngine
 
     private MaskingEngine(MaskingConfig config)
     {
+        Strict = config.Strict;
         _pii = config.PiiPreset;
         _salt = config.HashSalt ?? "";
         // Most specific first: more parts without a '*', then more characters that are not '*', then the order of the config.
@@ -46,6 +48,11 @@ public sealed class MaskingEngine
 
     /// <summary>Null when masking is off.</summary>
     public static MaskingEngine? For(MaskingConfig config) => config.Enabled ? new MaskingEngine(config) : null;
+
+    public bool Strict { get; }
+
+    /// <summary>What strict mode needs to know of a source, worked out from its catalog.</summary>
+    public MaskedDatabase Database(string source, Sql.SqlDialect dialect, DbCatalog catalog) => new(this, source, dialect, catalog);
 
     /// <param name="name">The column's name in the result.</param>
     /// <param name="origins">Where it comes from; more than one for a view, which is matched by its own name and by its table's.
@@ -67,6 +74,8 @@ public sealed class MaskingEngine
         }
         return null;
     }
+
+    internal bool IsExcluded(string source, ColumnOrigin origin) => _exclude.Any(e => e.Matches(source, origin));
 
     /// <summary>For a column whose origin should be known but could not be read: hiding too much is the safe side.</summary>
     public ColumnMask Unknown(string name) => new(name, MaskingStrategy.Full, 0, 0, _salt);

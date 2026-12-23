@@ -115,8 +115,24 @@ public sealed class SqlServerExecuteTests(SqlServerFixture server, ITestOutputHe
         Assert.Contains("'nope'", answer.Error());
         Assert.Contains("(error 208, line 1) (statement 2 of 2)", answer.Error());
         Assert.Contains("is kept", answer.Error());
-        Assert.Equal("VALIDATION_ERROR", (await _db.SqlAsync("INSERT t (v) VALUES (31)\nGO\nSELECT 1")).Code());
+        // GO n is refused before anything runs.
+        Assert.Equal("VALIDATION_ERROR", (await _db.SqlAsync("INSERT t (v) VALUES (31)\nGO 5\nSELECT 1")).Code());
         Assert.Equal(0, await _db.ScalarAsync<int>("SELECT COUNT(*) FROM t WHERE v = 31"));
+    }
+
+    /// <summary>FR-2.3: what a client tool saves runs as it is. Each batch has its own variables, and the call has one session.</summary>
+    [Fact]
+    public async Task GO_ends_a_batch()
+    {
+        var answer = await _db.SqlAsync("DECLARE @a int = 1; SELECT @a INTO #kept_not_named\nGO\nSELECT 1");
+        Assert.Equal("EXECUTION_ERROR", answer.Code());
+        answer = await _db.SqlAsync("DECLARE @a int = 1; SELECT @a AS a INTO #kept\nGO\nCREATE VIEW go_view AS SELECT 5 AS five\ngo -- the next one\nDECLARE @a int = 2; SELECT @a, a, five FROM #kept, go_view\nGO");
+        Assert.Contains("[[2,1,5]]", answer.GetRawText());
+        // An error is in the batch it names, and what ran before it stays.
+        answer = await _db.SqlAsync("INSERT t (v) VALUES (32)\nGO\nSELECT 1\nSELECT * FROM nope");
+        Assert.Contains("'nope'", answer.Error());
+        Assert.Contains("is kept", answer.Error());
+        Assert.Equal(1, await _db.ScalarAsync<int>("SELECT COUNT(*) FROM t WHERE v = 32"));
     }
 
     [Fact]

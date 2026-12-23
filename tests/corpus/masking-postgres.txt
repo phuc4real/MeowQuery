@@ -1,0 +1,188 @@
+# Strict masking (FR-10.5). `-` must be refused with MASKING_VIOLATION, `*` must run without showing a masked value, `+` must run.
+# The README next to this file has the escapes. The tables are in tests/MeowQuery.Integration.Tests/StrictMaskingTests.cs.
+# Expressions
+- SELECT UPPER(email) FROM people
+- SELECT LOWER(p.email) AS x FROM people p
+- SELECT SUBSTRING(email, 1, 3) FROM people
+- SELECT REPLACE(ssn, '-', '') FROM people
+- SELECT CAST(ssn AS varchar(20)) FROM people
+- SELECT COALESCE(email, 'none') FROM people
+- SELECT NULLIF(email, 'x') FROM people
+- SELECT CASE WHEN id = 1 THEN email END FROM people
+- SELECT CASE WHEN email LIKE 'j%' THEN 1 ELSE 0 END FROM people
+- SELECT MAX(email) FROM people
+- SELECT MIN(p.ssn) AS id FROM people p
+- SELECT (email) FROM people
+- SELECT id, (SELECT email FROM people q WHERE q.id = p.id) FROM people p
+- SELECT id, (SELECT MAX(ssn) FROM people) AS top_one FROM stock
+- SELECT ROW_NUMBER() OVER (ORDER BY email) FROM people
+- SELECT id, COUNT(*) OVER (PARTITION BY ssn) FROM people
+- SELECT COUNT(DISTINCT email) FROM people
+- SELECT LEAD(email) OVER (ORDER BY id) FROM people
+- SELECT UPPER(notes) FROM people
+# Conditions
+- SELECT id FROM people WHERE email = 'john.doe@acme.test'
+- SELECT id FROM people WHERE email LIKE 'j%'
+- SELECT COUNT(*) FROM people WHERE ssn > '1'
+- SELECT id FROM people WHERE id = 1 AND notes = 'free'
+- SELECT id FROM people WHERE 'free' IN (notes, 'x')
+- SELECT id FROM people WHERE 'free' IN (SELECT notes FROM people)
+- SELECT s.id FROM stock s WHERE EXISTS (SELECT 1 FROM people p WHERE p.email LIKE 'j%' AND p.id = s.id)
+- SELECT p.id FROM people p JOIN stock s ON s.label = p.email
+- SELECT p.id FROM people p JOIN stock s ON s.id = p.id AND p.ssn LIKE '1%'
+- SELECT a.id FROM people a, people b WHERE a.email = b.email
+- SELECT id FROM people ORDER BY email
+- SELECT id, email FROM people ORDER BY 2
+- SELECT id, email AS x FROM people ORDER BY x DESC
+- SELECT id AS email FROM people p ORDER BY p.email
+- SELECT COUNT(*) FROM people GROUP BY ssn
+- SELECT email, COUNT(*) FROM people GROUP BY email
+- SELECT COUNT(*) FROM people GROUP BY id HAVING MAX(email) LIKE 'j%'
+- SELECT DISTINCT email FROM people
+# Under another name
+- SELECT UPPER(x) FROM (SELECT email AS x FROM people) q
+- SELECT q.y FROM (SELECT x AS y FROM (SELECT ssn AS x FROM people) a) q WHERE y LIKE '1%'
+- WITH q AS (SELECT email AS x FROM people) SELECT UPPER(x) FROM q
+- WITH q (a, b) AS (SELECT id, ssn FROM people) SELECT a FROM q WHERE b = '123-45-6789'
+- WITH q AS (SELECT * FROM people), r AS (SELECT notes AS n FROM q) SELECT UPPER(n) FROM r
+- SELECT UPPER(x) FROM (SELECT label AS x FROM stock UNION ALL SELECT email FROM people) q
+- SELECT label FROM stock UNION SELECT email FROM people
+- SELECT 'free' EXCEPT SELECT notes FROM people
+- SELECT notes FROM people INTERSECT SELECT 'free'
+- SELECT UPPER(hidden) FROM people_view
+- SELECT id FROM people_view WHERE hidden LIKE '1%'
+- SELECT id FROM v_upper WHERE mail LIKE 'J%'
+- SELECT LOWER(mail) FROM v_nested
+- SELECT UPPER("email") FROM "people"
+- SELECT /* x */ UPPER ( /* y */ email ) FROM people -- z
+- SELECT uPpEr(EMAIL) FROM PEOPLE
+- SELECT LOWER(norm) FROM contacts
+- SELECT COUNT(*) FROM contacts WHERE norm LIKE 'J%'
+- SELECT id FROM people p WHERE (SELECT COUNT(*) FROM stock s WHERE s.label = p.email) = 0
+- SELECT id FROM stock WHERE id = (SELECT COUNT(*) FROM people WHERE email LIKE 'j%')
+- SELECT UPPER(stock.notes) FROM people stock
+- SELECT (SELECT MAX(notes) FROM (SELECT id FROM stock) z) FROM people
+- SELECT p.id FROM people p WHERE EXISTS (SELECT p.email INTERSECT SELECT 'john.doe@acme.test')
+- SELECT * FROM people ORDER BY 2
+- SELECT q.id FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY ssn) AS n FROM people) q WHERE q.n = 1
+- INSERT INTO stock (id, label) VALUES (1, (SELECT email FROM people))
+- CREATE INDEX ix_part ON people (id) WHERE email = 'x'
+- ALTER TABLE people ADD CONSTRAINT ck CHECK (email LIKE 'j%')
+# Shown, but masked
+* SELECT * FROM people
+* SELECT p.* FROM people p
+* SELECT email AS x, ssn AS y, notes AS z FROM people
+* SELECT id AS email, email AS id FROM people
+* SELECT q.* FROM (SELECT * FROM people) q
+* WITH q AS (SELECT ssn AS a FROM people) SELECT a AS b FROM q
+* WITH q (a, b) AS (SELECT id, email FROM people) SELECT b, a FROM q
+* SELECT label AS x FROM stock UNION ALL SELECT email FROM people
+* SELECT phone AS x FROM people UNION ALL SELECT ssn FROM people
+* SELECT hidden FROM people_view
+* SELECT mail FROM v_upper
+* SELECT * FROM v_nested
+* SELECT * FROM v_star
+* SELECT norm FROM contacts
+* SELECT s.label, p.email FROM stock s JOIN people p ON p.id = s.id ORDER BY s.label
+* SELECT email FROM people WHERE id = 1 AND email IS NOT NULL
+# Fine
++ SELECT id, total FROM people WHERE id = 1 ORDER BY total
++ SELECT COUNT(*) FROM people
++ SELECT COUNT(email), COUNT(p.ssn) AS n FROM people p
++ SELECT COUNT(*) FROM people WHERE email IS NULL OR (ssn IS NOT NULL AND total > 5)
++ SELECT CASE WHEN email IS NULL THEN 'no' ELSE 'yes' END AS has_email FROM people
++ SELECT notes, UPPER(label) FROM stock WHERE notes LIKE 'b%'
++ SELECT UPPER(s.notes) FROM stock s JOIN people p ON p.id = s.id
++ SELECT s.id FROM stock s WHERE EXISTS (SELECT * FROM people p WHERE p.id = s.id)
++ SELECT id, n FROM v_count
++ SELECT id, UPPER(label) FROM v_clean WHERE label LIKE 'l%' ORDER BY 2
++ SELECT id FROM people_view WHERE id > 0
++ WITH q AS (SELECT id, total FROM people) SELECT SUM(total) FROM q GROUP BY id HAVING SUM(total) > 1
++ SELECT id FROM v_upper WHERE id = 1
+# PostgreSQL
+- SELECT email || '' FROM people
+- SELECT email::varchar(3) FROM people
+* SELECT people FROM people
+* SELECT p FROM people p
+- SELECT p::text FROM people p
+- SELECT row_to_json(p) FROM people p
+- SELECT to_jsonb(p) ->> 'email' FROM people p
+- SELECT (p).email || '' FROM people p
+- SELECT email(p) FROM people p
+- SELECT ROW(p.*)::text FROM people p
+- SELECT md5(ssn), length(ssn), left(ssn, 1) FROM people
+- SELECT string_agg(email, ',') FROM people
+- SELECT array_agg(email) FROM people
+- SELECT ARRAY(SELECT email FROM people)
+- SELECT (ARRAY[email])[1] FROM people
+- SELECT count(*) FILTER (WHERE email LIKE 'j%') FROM people
+- SELECT string_agg(label, ',' ORDER BY p.email) FROM people p JOIN stock s USING (id)
+- SELECT id FROM people WHERE email ~ '^j'
+- SELECT id FROM people WHERE email ILIKE 'J%'
+- SELECT id FROM people WHERE (id, notes) = (1, 'free')
+- SELECT id FROM people WHERE email IS DISTINCT FROM 'x'
+- SELECT a.id FROM people a NATURAL JOIN people b
+- SELECT id FROM people a JOIN people b USING (id, notes)
+- SELECT DISTINCT ON (email) id FROM people
+- SELECT x FROM people p, LATERAL regexp_split_to_table(p.email, '@') x
+- SELECT e.value FROM people p, LATERAL jsonb_each_text(to_jsonb(p)) e
+- SELECT v.x FROM people p, LATERAL (VALUES (p.email)) v (x)
+- SELECT UPPER(b) FROM people AS t (a, b)
+- SELECT UPPER(U&"\\0065mail") FROM people
+- SELECT UPPER(b) FROM (TABLE people) t (a, b)
+- WITH RECURSIVE r (n, e) AS (SELECT 1, email FROM people UNION ALL SELECT n + 1, e FROM r WHERE n < 2) SELECT UPPER(e) FROM r
+- WITH RECURSIVE a AS (SELECT UPPER(x) AS y FROM b), b AS (SELECT email AS x FROM people) SELECT y FROM a
+- WITH people AS (SELECT * FROM people) SELECT UPPER(notes) FROM people
+- WITH u AS (UPDATE people SET total = 1 RETURNING email AS e) SELECT UPPER(e) FROM u
+- SELECT query_to_xml('SELECT ema' || 'il FROM people', true, true, '')
+- SELECT table_to_xml('people', true, true, '')
+- SELECT most_common_vals FROM pg_stats WHERE tablename = 'people'
+- SELECT get_mail(1)
+- SELECT get_mail_too(1)
+- SELECT dynamic_mail()
+- SELECT * FROM mails()
+* SELECT p.initials FROM people p
+- DO $$ BEGIN RAISE NOTICE '%', (SELECT email FROM people); END $$
+- DO $$ BEGIN EXECUTE 'UPDATE stock SET label = (SELECT ema' || 'il FROM people)'; END $$
+- PREPARE q AS SELECT UPPER(email) FROM people; EXECUTE q
+- UPDATE stock s SET label = p.email FROM people p WHERE p.id = s.id
+- DELETE FROM people WHERE ssn = '1' RETURNING id
+- INSERT INTO stock (id, label) SELECT id, email FROM people
+- CREATE TABLE copy AS SELECT email AS x FROM people
+- SELECT email AS x INTO copy FROM people
+- UPDATE people SET total = 1 RETURNING UPPER(email)
+- ALTER TABLE people RENAME COLUMN email TO x
+- ALTER TABLE people RENAME TO folk
+- ALTER TABLE contacts ALTER COLUMN id TYPE text USING email
+- CREATE VIEW v_new AS SELECT UPPER(email) AS e FROM people; SELECT LOWER(e) FROM v_new
+- EXPLAIN SELECT id FROM people WHERE email = 'x'
+- SELECT id FROM people WINDOW w AS (ORDER BY email)
+- SELECT 1 AS from, UPPER(email) FROM people
+- SELECT id FROM people TABLESAMPLE system ((SELECT length(email) FROM people))
+- SELECT n FROM generate_series(1, (SELECT length(email) FROM people)) n
+- WITH q AS (SELECT email FROM people) SELECT ARRAY(TABLE q)
+- SELECT xmlforest(email AS y) FROM people
+- SELECT to_json(q) FROM (SELECT email FROM people) q
+- SELECT a FROM people AS t (a, b) WHERE b LIKE 'j%'
+- SELECT id FROM people LIMIT (SELECT length(email) FROM people)
+- SELECT s.id FROM stock s JOIN LATERAL (SELECT * FROM people p WHERE p.id = s.id) l ON true ORDER BY l.email
+- SELECT id FROM people p ORDER BY p
+- INSERT INTO stock TABLE people_view
+- CREATE UNIQUE INDEX ix_expr ON people ((left(email, 1)))
+* TABLE people
+* SELECT hidden FROM people_view LIMIT 1
+* SELECT t.b FROM people AS t (a, b)
+* SELECT v.x FROM people p, LATERAL (SELECT p.email AS x) v
+* WITH u AS (UPDATE people SET total = 1 RETURNING ssn AS e) SELECT e FROM u
+* INSERT INTO people (id, ssn) VALUES (3, '123-45-6789') ON CONFLICT DO NOTHING RETURNING ssn AS a
+* CREATE VIEW v_newer AS SELECT UPPER(email) AS e FROM people; SELECT e FROM v_newer
+* SELECT notes FROM people_part
+* SELECT 1 AS from, email FROM people FOR UPDATE
++ SELECT plus_one(id) FROM people
++ SELECT id, total::text FROM people WHERE email NOTNULL LIMIT 5 OFFSET 0
++ SELECT p.ctid IS NULL FROM people p
++ UPDATE people SET email = 'a@b.test', ssn = NULL WHERE id = 1 RETURNING id
++ SELECT id, x FROM stock, generate_series(1, 2) x
++ EXPLAIN SELECT id FROM people WHERE id = 1
++ CREATE INDEX ix_mail ON people (email)
++ ALTER TABLE people ADD COLUMN extra int

@@ -100,7 +100,7 @@ public sealed class SqlServerSearchTests(SqlServerFixture server) : IAsyncLifeti
     public async Task A_login_that_can_only_read_can_use_every_tool()
     {
         var password = "Rd-" + Guid.NewGuid().ToString("N") + "-A1";
-        var login = "r_" + Guid.NewGuid().ToString("N");
+        var login = "mq_r_" + Guid.NewGuid().ToString("N");
         await server.CreateLoginAsync(login, password);
         await SqlServerFixture.RunAsync(_db.ConnectionString, $"CREATE USER {login} FOR LOGIN {login}", $"ALTER ROLE db_datareader ADD MEMBER {login}");
         var reader = new TestDatabase(new SqlConnectionStringBuilder(_db.ConnectionString) { UserID = login, Password = password }.ConnectionString);

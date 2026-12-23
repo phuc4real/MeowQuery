@@ -20,6 +20,7 @@ internal sealed partial class SourceReader(bool isWindows, string baseDirectory,
     private static readonly Dictionary<string, SqlServerAuth> Auths = new()
     {
         ["sql"] = SqlServerAuth.Sql, ["integrated"] = SqlServerAuth.Integrated, ["ntlm"] = SqlServerAuth.Ntlm,
+        ["entra-default"] = SqlServerAuth.EntraDefault, ["entra-service-principal"] = SqlServerAuth.EntraServicePrincipal, ["entra-managed-identity"] = SqlServerAuth.EntraManagedIdentity,
     };
 
     private static readonly Dictionary<string, PostgresSslMode> SslModes = new()
@@ -159,6 +160,19 @@ internal sealed partial class SourceReader(bool isWindows, string baseDirectory,
             {
                 if (user is not null || fields.ContainsKey("Password") || domain is not null)
                     r.Error("Authentication", "'integrated' connects as the current Windows user. Remove User, Password and Domain, or use 'ntlm'");
+            }
+            else if (auth is SqlServerAuth.EntraDefault or SqlServerAuth.EntraServicePrincipal or SqlServerAuth.EntraManagedIdentity)
+            {
+                if (domain is not null) r.Error("Domain", "is only for Authentication 'ntlm'");
+                if (auth == SqlServerAuth.EntraServicePrincipal)
+                {
+                    // The application's id and its secret.
+                    Require("User", user);
+                    Require("Password", Text("Password"));
+                }
+                else if (fields.ContainsKey("Password")) r.Error("Password", "is not used by this Authentication. For an application with a secret use 'entra-service-principal'");
+                // Who reads the token can use it.
+                if (encrypt == false) r.Error("Encrypt", "must be on for the Entra modes, because the login sends a token");
             }
             else
             {

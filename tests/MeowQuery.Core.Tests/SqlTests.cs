@@ -55,20 +55,37 @@ public sealed class SqlTests
     public void Sqlite_statements(string sql, string expected) => Assert.Equal(expected.Split('|'), Split(sql, SqlDialect.Sqlite));
 
     [Theory]
-    [InlineData("SELECT 1\nGO", true)]
-    [InlineData("SELECT 1\r\n  go  -- done\r\nSELECT 2", true)]
-    [InlineData("GO 5", true)]
-    [InlineData("SELECT 1\nGO;", true)]
-    [InlineData("SELECT 1 AS go", false)]
-    [InlineData("SELECT 'a\nGO\nb'", false)]
-    [InlineData("/*\nGO\n*/ SELECT 1", false)]
-    [InlineData("SELECT\ngo\n, b FROM t", true)] // A column alone on its line: refused, as sqlcmd would cut there.
-    public void A_go_line_is_refused_on_every_tool(string sql, bool refused)
+    [InlineData("SELECT 1\nGO", "SELECT 1")]
+    [InlineData("GO\nSELECT 1\nGO\nGO\n", "SELECT 1")]
+    [InlineData("SELECT 1\r\n  go  -- done\r\nSELECT 2; SELECT 3", "SELECT 1|SELECT 2|SELECT 3")]
+    [InlineData("SELECT 1;\nGo /* x */\nSELECT 2", "SELECT 1|SELECT 2")]
+    [InlineData("DECLARE @x int = 1; SELECT @x\nGO\nSELECT 2; SELECT 3", "DECLARE @x int = 1; SELECT @x|SELECT 2|SELECT 3")]
+    [InlineData("CREATE PROC p AS SELECT 1; SELECT 2;\nGO\nEXEC p", "CREATE PROC p AS SELECT 1; SELECT 2|EXEC p")]
+    [InlineData("SELECT 1 AS go", "SELECT 1 AS go")]
+    [InlineData("SELECT 'a\nGO\nb'", "SELECT 'a\nGO\nb'")]
+    [InlineData("/*\nGO\n*/ SELECT 1", "SELECT 1")]
+    [InlineData("SELECT [\nGO\n]", "SELECT [\nGO\n]")]
+    [InlineData("SELECT\ngo\n, b FROM t", "SELECT|, b FROM t")] // A column alone on its line: sqlcmd cuts there too.
+    public void A_go_line_ends_a_batch(string sql, string expected) => Assert.Equal(expected.Split('|'), Split(sql, SqlDialect.TSql));
+
+    [Theory]
+    [InlineData("GO 5", "count")]
+    [InlineData("SELECT 1\nGO 2 -- twice\nSELECT 2", "count")]
+    [InlineData("SELECT 1\nGO;", "alone")]
+    [InlineData("GO", "no statement")]
+    public void Go_with_anything_else_is_refused(string sql, string because)
     {
-        var failure = Record.Exception(() => SqlScript.Parse(sql, SqlDialect.TSql, readOnly: false)) as ToolException;
-        Assert.Equal(refused ? ErrorCodes.Validation : null, failure?.Code);
-        if (refused) Assert.Contains("v1.1", failure!.Message);
+        var failure = Assert.Throws<ToolException>(() => SqlScript.Parse(sql, SqlDialect.TSql, readOnly: false));
+        Assert.Equal(ErrorCodes.Validation, failure.Code);
+        Assert.Contains(because, failure.Message);
     }
+
+    [Fact]
+    public void Go_is_only_for_sql_server() => Assert.Equal(["SELECT 1\nGO\n"[..^1]], Split("SELECT 1\nGO\n", SqlDialect.PostgreSql));
+
+    [Fact]
+    public void A_write_after_go_is_refused_on_a_read_only_tool() =>
+        Assert.Equal(ErrorCodes.ReadOnlyViolation, Assert.Throws<ToolException>(() => SqlScript.Parse("SELECT 1\nGO\nDELETE t", SqlDialect.TSql, readOnly: true)).Code);
 
     [Theory]
     [InlineData("")]

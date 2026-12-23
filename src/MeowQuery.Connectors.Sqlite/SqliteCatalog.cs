@@ -1,4 +1,5 @@
 using MeowQuery.Core.Connectors;
+using MeowQuery.Core.Masking;
 using Microsoft.Data.Sqlite;
 
 namespace MeowQuery.Connectors.Sqlite;
@@ -52,6 +53,49 @@ internal static class SqliteCatalog
         IndexInfo Index(SqliteDataReader r) => new(r.GetString(0),
             Query(connection, "SELECT name FROM pragma_index_xinfo($name, 'main') WHERE key = 1 ORDER BY seqno", c => c.IsDBNull(0) ? "<expression>" : c.GetString(0), ("$name", r.GetString(0))),
             r.GetBoolean(1), r.GetString(2) == "pk");
+    }
+
+    /// <summary>What strict masking needs (FR-10.5), of every database that is attached. Read for each call: it costs little.</summary>
+    public static DbCatalog ForMasking(SqliteConnection connection)
+    {
+        var relations = new List<DbRelation>();
+        var names = new List<string>();
+        foreach (var schema in Query(connection, "SELECT name FROM pragma_database_list", r => r.GetString(0)))
+        {
+            var quoted = $"\"{schema.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+            var found = Query(connection, $"SELECT name, type, sql FROM {quoted}.{(schema == "temp" ? "sqlite_temp_schema" : "sqlite_schema")}",
+                r => (Name: r.GetString(0), Type: r.GetString(1), Sql: r.IsDBNull(2) ? null : r.GetString(2)));
+            var types = Query(connection, "SELECT name, type FROM pragma_table_list WHERE schema = $schema", r => (Name: r.GetString(0), Type: r.GetString(1)), ("$schema", schema))
+                .ToLookup(t => t.Name, t => t.Type);
+            var columns = Query(connection, "SELECT m.name, c.name, c.hidden FROM pragma_table_list m JOIN pragma_table_xinfo(m.name, m.schema) c WHERE m.schema = $schema AND m.type <> 'view' ORDER BY m.name, c.cid",
+                r => (Table: r.GetString(0), Name: r.GetString(1), Hidden: r.GetInt32(2)), ("$schema", schema)).ToLookup(c => c.Table);
+            names.AddRange(found.Where(f => f.Type is "index" or "trigger").Select(f => f.Name));
+            foreach (var (name, type, sql) in found.Where(f => f.Type is "table" or "view"))
+            {
+                var shadow = types[name].Contains("shadow");
+                var own = type == "view" ? ViewColumns(schema, name) : columns[name].ToList();
+                // There is no telling a generated column's expression apart from the rest, so any column in it counts.
+                relations.Add(new DbRelation(schema, name, own.Select(c => new DbColumn(c.Name, c.Hidden is 2 or 3 ? string.Join(' ', own.Where(o => o.Hidden is not (2 or 3)).Select(o => $"\"{o.Name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"")) : null, c.Hidden == 1)).ToList())
+                {
+                    IsView = type == "view", Definition = sql, IsTemporary = schema == "temp", IsShadow = shadow,
+                    Bases = shadow ? [.. found.Where(f => types[f.Name].Contains("virtual") && name.StartsWith(f.Name + "_", StringComparison.OrdinalIgnoreCase)).Select(f => (schema, f.Name))] : [],
+                });
+            }
+        }
+        return new DbCatalog(relations, []) { OtherNames = names };
+
+        // A view of a table that is gone is an error, but only for who reads it.
+        List<(string Table, string Name, int Hidden)> ViewColumns(string schema, string view)
+        {
+            try
+            {
+                return Query(connection, "SELECT name, hidden FROM pragma_table_xinfo($view, $schema) ORDER BY cid", r => (view, r.GetString(0), r.GetInt32(1)), ("$view", view), ("$schema", schema));
+            }
+            catch (SqliteException)
+            {
+                return [];
+            }
+        }
     }
 
     /// <summary>The views' names, as SQL may write them.</summary>

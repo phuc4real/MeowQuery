@@ -47,6 +47,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
         await RunAsync(AdminConnectionString, _created.Order(StringComparer.Ordinal).ToArray());
     }
 
+    /// <summary>Named mq_…, as the databases are: StateAsync leaves those out, since other tests make them at the same time.</summary>
     public async Task CreateLoginAsync(string login, string password)
     {
         await RunAsync(AdminConnectionString, $"CREATE LOGIN [{login}] WITH PASSWORD = '{password}'");
@@ -155,7 +156,7 @@ public sealed class TestDatabase(string connectionString)
         SELECT CONCAT((SELECT COUNT(*) FROM dbo.t), '/', (SELECT CHECKSUM_AGG(CHECKSUM(*)) FROM dbo.t), '/', (SELECT CHECKSUM_AGG(CHECKSUM(*)) FROM dbo.u), '/',
             (SELECT COUNT(*) FROM sys.objects), '/', (SELECT MAX(modify_date) FROM sys.objects WHERE is_ms_shipped = 0), '/', IDENT_CURRENT('dbo.t'), '/',
             (SELECT CAST(last_used_value AS int) FROM sys.sequences), '/', (SELECT COUNT(*) FROM sys.databases WHERE name NOT LIKE 'mq[_]%'), '/',
-            (SELECT COUNT(*) FROM sys.server_principals), '/', (SELECT COUNT(*) FROM sys.database_permissions))
+            (SELECT COUNT(*) FROM sys.server_principals WHERE name NOT LIKE 'mq[_]%'), '/', (SELECT COUNT(*) FROM sys.database_permissions))
         """);
 }
 

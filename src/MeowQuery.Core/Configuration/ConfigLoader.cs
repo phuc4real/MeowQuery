@@ -177,7 +177,7 @@ public static class ConfigLoader
             if (Match(item) is { } match) exclude.Add(match);
             item.RejectUnknown();
         }
-        var masking = new MaskingConfig { Enabled = r.Bool("Enabled") ?? false, HashSalt = salt, PiiPreset = pii, Rules = rules, Exclude = exclude };
+        var masking = new MaskingConfig { Enabled = r.Bool("Enabled") ?? false, Strict = r.Enum("Mode", MaskingModes) ?? true, HashSalt = salt, PiiPreset = pii, Rules = rules, Exclude = exclude };
         r.RejectUnknown();
         return masking;
 
@@ -218,6 +218,8 @@ public static class ConfigLoader
 
     private static readonly Dictionary<string, Tools.ToolKind> ToolNames =
         Enum.GetValues<Tools.ToolKind>().ToDictionary(Core.Tools.ToolRegistry.BaseName);
+
+    private static readonly Dictionary<string, bool> MaskingModes = new() { ["strict"] = true, ["best-effort"] = false };
 
     private static readonly Dictionary<string, MaskingStrategy> Strategies = new()
     {

@@ -189,9 +189,21 @@ public sealed class ConfigTests : IDisposable
     [InlineData("""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}],"Masking":{"Rules":[{"Match":"a.b.c.d","Strategy":"hash"}]}}""", "needs Masking.HashSalt")]
     [InlineData("""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}],"Masking":{"Rules":[{"Match":"typo.b.c.d","Strategy":"full"}]}}""", "a source that does not exist")]
     [InlineData("""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}],"Masking":{"Presets":["gdpr"]}}""", "not a known preset")]
+    [InlineData("""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}],"Masking":{"Mode":"loose"}}""", "Masking.Mode: 'loose'")]
     [InlineData("""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}],"Audit":{"SqlText":"redact-literals"}}""", "Audit.SqlText")]
     [InlineData("""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}""", "cannot read the config file")]
     public void Config_errors_name_the_setting(string json, string expected) => HasError(Load(json), expected);
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData(",\"Mode\":\"strict\"", true)]
+    [InlineData(",\"Mode\":\"best-effort\"", false)]
+    public void Masking_is_strict_unless_told_otherwise(string mode, bool strict)
+    {
+        var result = Load($$$"""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}],"Masking":{"Enabled":true,"Presets":["pii"]{{{mode}}}}}""");
+        Assert.Empty(result.Errors);
+        Assert.Equal(strict, result.Config!.Masking.Strict);
+    }
 
     [Theory]
     [InlineData("\"Host\":\"h\"", "Type: is required")]
@@ -202,6 +214,11 @@ public sealed class ConfigTests : IDisposable
     [InlineData("\"Type\":\"sqlserver\",\"Host\":\"h\",\"Authentication\":\"ntlm\",\"User\":\"u\",\"Password\":\"p\"", "Domain: is required")]
     [InlineData("\"Type\":\"sqlserver\",\"Host\":\"h\",\"Authentication\":\"ntlm\",\"Domain\":\"D\",\"User\":\"E\\\\u\",\"Password\":\"p\"", "'D' and the domain in User disagree")]
     [InlineData("\"Type\":\"sqlserver\",\"Host\":\"h\",\"Authentication\":\"integrated\",\"User\":\"u\"", "current Windows user")]
+    [InlineData("\"Type\":\"sqlserver\",\"Host\":\"h\",\"Authentication\":\"entra-service-principal\",\"User\":\"id\"", "Password: is required")]
+    [InlineData("\"Type\":\"sqlserver\",\"Host\":\"h\",\"Authentication\":\"entra-service-principal\",\"Password\":\"p\"", "User: is required")]
+    [InlineData("\"Type\":\"sqlserver\",\"Host\":\"h\",\"Authentication\":\"entra-default\",\"User\":\"id\",\"Password\":\"p\"", "Password: ")]
+    [InlineData("\"Type\":\"sqlserver\",\"Host\":\"h\",\"Authentication\":\"entra-managed-identity\",\"Domain\":\"D\"", "Domain: ")]
+    [InlineData("\"Type\":\"sqlserver\",\"Host\":\"h\",\"Authentication\":\"entra-default\",\"Encrypt\":false", "Encrypt: must be on")]
     [InlineData("\"ConnectionString\":\"Host=h\"", "Type: is required")]
     [InlineData("\"Type\":\"postgres\",\"ConnectionString\":\"Host=h\",\"Host\":\"h\"", "cannot be combined")]
     [InlineData("\"Type\":\"sqlserver\",\"Dsn\":\"postgres://u@h\"", "disagree")]

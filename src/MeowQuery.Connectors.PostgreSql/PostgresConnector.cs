@@ -19,6 +19,7 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
     private const uint FirstUserId = 16384;
     private static readonly TimeSpan TypesLifetime = TimeSpan.FromMinutes(1);
     private readonly string _connectionString = ConnectionString(source, defaults);
+    private readonly PostgresMasking _masked = new();
     private volatile UserTypes _types = new(0, []);
     private volatile Tables _tables = new(0, []);
 
@@ -49,7 +50,7 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
         var formatter = new ResultFormatter(source.Id, request.MaxRows, request.MaxResponseChars, request.Masking);
-        connection.Notice += (_, e) => formatter.AddMessage(e.Notice.MessageText);
+        connection.Notice += (_, e) => formatter.AddMessage(request.Strict?.Redact(e.Notice.MessageText) ?? e.Notice.MessageText);
         // One time limit for the whole call.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(defaults.QueryTimeout));
@@ -62,6 +63,7 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
         var keep = false;
         try
         {
+            request.Strict?.Use(await _masked.ReadAsync(connection, request.Strict, deadline.Token).ConfigureAwait(false));
             if (request.ReadOnly) await RunReadOnlyAsync().ConfigureAwait(false);
             else await RunAsync().ConfigureAwait(false);
             keep = clean;
@@ -82,6 +84,10 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
         {
             throw new ToolException(ErrorCodes.SourceUnavailable, $"The connection to source '{source.Id}' was lost: {Describe(e)}{KeptWork()}", e);
         }
+        catch (ToolException e) when (e.Code == ErrorCodes.MaskingViolation && done > 0 && !request.ReadOnly)
+        {
+            throw new ToolException(e.Code, e.Message.Replace(" Nothing was executed.", "", StringComparison.Ordinal) + Position() + KeptWork());
+        }
         catch (NotSupportedException e)
         {
             throw new ToolException(ErrorCodes.Execution, $"COPY to or from the client is not supported. Use SELECT or INSERT.{Position()}{KeptWork()}", e);
@@ -96,11 +102,13 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
             var transaction = false;
             foreach (var statement in request.Statements)
             {
+                // The statement before may have made a view, say.
+                if (done > 0 && !reads[done - 1]) request.Strict?.Renew(await _masked.ReadAsync(connection, request.Strict, deadline.Token).ConfigureAwait(false));
                 transaction |= statement.Tokens[0].Is("BEGIN") || statement.Tokens[0].Is("START");
                 // Stopping a statement ends its transaction, so one that writes, or that runs in the user's own, goes to its end.
                 var number = done;
                 await RunStatementAsync(connection, statement, formatter, async session =>
-                    reads[number] && !transaction && await OnlyReadsAsync(session, statement, deadline.Token).ConfigureAwait(false), request.Masking is not null, deadline.Token).ConfigureAwait(false);
+                    reads[number] && !transaction && await OnlyReadsAsync(session, statement, deadline.Token).ConfigureAwait(false), request, deadline.Token).ConfigureAwait(false);
                 // It may have renamed a column.
                 if (!reads[done]) _tables = new Tables(0, []);
                 if (transaction && !reads[done]) transaction = await InTransactionAsync(connection, deadline.Token).ConfigureAwait(false);
@@ -121,7 +129,7 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
                 await RunCommandAsync(connection, "BEGIN TRANSACTION READ ONLY", deadline.Token).ConfigureAwait(false);
                 try
                 {
-                    await RunStatementAsync(connection, statement, formatter, _ => Task.FromResult(true), request.Masking is not null, deadline.Token).ConfigureAwait(false);
+                    await RunStatementAsync(connection, statement, formatter, _ => Task.FromResult(true), request, deadline.Token).ConfigureAwait(false);
                 }
                 catch (PostgresException e) when (!IsFatal(e) && !deadline.IsCancellationRequested)
                 {
@@ -164,6 +172,11 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
         var keep = false;
         try
         {
+            if (request.Strict is { } strict)
+            {
+                strict.Use(await _masked.ReadAsync(connection, strict, deadline.Token).ConfigureAwait(false));
+                strict.Check(request.Statement);
+            }
             await RunCommandAsync(connection, request.Analyze ? "BEGIN" : "BEGIN TRANSACTION READ ONLY", deadline.Token).ConfigureAwait(false);
             var plans = new List<string>();
             try
@@ -238,8 +251,9 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
     }
 
     /// <param name="mayStop">Asked at the row limit, with the server's process id for the session: whether to cancel the rest.</param>
-    private async Task RunStatementAsync(NpgsqlConnection connection, SqlStatement statement, ResultFormatter formatter, Func<int, Task<bool>> mayStop, bool masking, CancellationToken ct)
+    private async Task RunStatementAsync(NpgsqlConnection connection, SqlStatement statement, ResultFormatter formatter, Func<int, Task<bool>> mayStop, ExecuteRequest request, CancellationToken ct)
     {
+        var strict = request.Strict?.Check(statement);
         var session = connection.ProcessID;
         // The server writes every value as text: .NET has no type for many of them (numeric NaN, interval, composites).
         await using var command = new NpgsqlCommand(statement.Text, connection) { CommandTimeout = 0, AllResultTypesAreUnknown = true };
@@ -249,7 +263,7 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
         {
             if (reader.FieldCount == 0) formatter.AddAffected(statement.Text, reader.RecordsAffected >= 0 ? reader.RecordsAffected : null);
             else if (await formatter.AddRowsAsync(statement.Text, reader, ct, PostgresCells.For(reader, await UserTypesAsync(reader, ct).ConfigureAwait(false)),
-                masking ? await OriginsAsync(reader, ct).ConfigureAwait(false) : null).ConfigureAwait(false))
+                request.Masking is not null ? await OriginsAsync(reader, ct).ConfigureAwait(false) : null, strict).ConfigureAwait(false))
             {
                 if (await mayStop(session).ConfigureAwait(false)) stopped = true;
                 else while (await reader.ReadAsync(ct).ConfigureAwait(false)) { }

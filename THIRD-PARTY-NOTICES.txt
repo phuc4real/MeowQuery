@@ -7,15 +7,22 @@ the libraries below, unchanged, each under its own license. The texts follow.
    - Microsoft.Data.SqlClient (with .Extensions.Abstractions and
      .Internal.Logging), Microsoft.SqlServer.Server
      Copyright (c) .NET Foundation. All rights reserved.
-   - Microsoft.Data.Sqlite, Microsoft.Extensions.*, Microsoft.Bcl.Cryptography,
+   - Microsoft.Data.Sqlite, Microsoft.Extensions.*,
+     Microsoft.Bcl.AsyncInterfaces, Microsoft.Bcl.Cryptography,
      System.Configuration.ConfigurationManager, System.Diagnostics.EventLog,
+     System.Memory.Data,
      System.Security.Cryptography.Pkcs,
      System.Security.Cryptography.ProtectedData
      Copyright (c) .NET Foundation and Contributors
      What these contain of others is in DOTNET-THIRD-PARTY-NOTICES.txt.
    - System.CommandLine
      Copyright (c) .NET Foundation and Contributors
-   - Microsoft.IdentityModel.*, System.IdentityModel.Tokens.Jwt
+   - Microsoft.Data.SqlClient.Extensions.Azure
+     Copyright (c) .NET Foundation. All rights reserved.
+   - Azure.Core, Azure.Identity, System.ClientModel
+     Copyright (c) 2015 Microsoft
+   - Microsoft.Identity.Client, Microsoft.Identity.Client.Extensions.Msal,
+     Microsoft.IdentityModel.*, System.IdentityModel.Tokens.Jwt
      Copyright (c) Microsoft Corporation
    - ModelContextProtocol, ModelContextProtocol.Core: the parts not yet
      relicensed, see 2

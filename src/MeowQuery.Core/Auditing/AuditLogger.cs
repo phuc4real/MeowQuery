@@ -103,7 +103,7 @@ public sealed class AuditLogger
         json.WriteString("outcome", call.ErrorCode switch
         {
             null => "success",
-            ErrorCodes.ReadOnlyViolation => "blocked:" + call.ErrorCode,
+            ErrorCodes.ReadOnlyViolation or ErrorCodes.MaskingViolation => "blocked:" + call.ErrorCode,
             _ => "error:" + call.ErrorCode,
         });
         Number("rowsReturned", call.Stats?.RowsReturned);
@@ -189,12 +189,22 @@ public sealed class AuditLogger
         {
             DbEngine.PostgreSql => user is null ? null : $"pg:{user}",
             DbEngine.SqlServer when source.Authentication == SqlServerAuth.Ntlm => $"ntlm:{source.Domain}\\{user}",
+            DbEngine.SqlServer when source.Authentication == SqlServerAuth.EntraDefault => Entra("entra-default"),
+            DbEngine.SqlServer when source.Authentication == SqlServerAuth.EntraServicePrincipal => Entra("entra-service-principal"),
+            DbEngine.SqlServer when source.Authentication == SqlServerAuth.EntraManagedIdentity => Entra("entra-managed-identity"),
+            DbEngine.SqlServer when EntraIn(source.ConnectionString) => Entra("entra"),
             // A connection string without a user can only mean Windows authentication.
             DbEngine.SqlServer when source.Authentication == SqlServerAuth.Integrated || user is null => "integrated:" + OsUser,
             DbEngine.SqlServer => $"sql:{user}",
             _ => null,
         };
+
+        // Which account the token is of is known to Entra only.
+        string Entra(string mode) => user is null ? mode : $"{mode}:{user}";
     }
+
+    private static bool EntraIn(string? connectionString) => connectionString is not null
+        && new DbConnectionStringBuilder { ConnectionString = connectionString }.TryGetValue("Authentication", out var value) && value is string mode && mode.Replace(" ", "", StringComparison.Ordinal).StartsWith("ActiveDirectory", StringComparison.OrdinalIgnoreCase);
 
     private static string? UserOf(string? connectionString)
     {

@@ -39,16 +39,34 @@ public sealed class ToolDispatcher(MeowQueryConfig config, Func<SourceConfig, ID
             if (analyze && tool.ReadOnly)
                 throw new ToolException(ErrorCodes.ReadOnlyViolation, $"'{tool.Name}' is read-only, so it gives estimated plans only: analyze would run the statement. Nothing was executed.");
             var statement = SqlScript.ParseExplain(Sql(), dialect);
-            var plan = await connector.ExplainAsync(new ExplainRequest(statement, analyze), ct).ConfigureAwait(false);
+            var guard = Strict([statement]);
+            var plan = await GuardedAsync(guard, () => connector.ExplainAsync(new ExplainRequest(statement, analyze, guard), ct)).ConfigureAwait(false);
+            if (guard is not null) plan = plan with { Messages = [.. plan.Messages.Select(guard.Redact)] };
             return ExplainFormatter.Format(tool.Source.Id, analyze, plan, config.MaxResponseChars);
         }
         if (arguments.Keys.FirstOrDefault(k => k != "sql") is { } unknown) throw new ToolException(ErrorCodes.Validation, $"Unknown argument '{unknown}'. Known: sql.");
         var statements = SqlScript.Parse(Sql(), dialect, tool.ReadOnly);
-        return await connector.ExecuteAsync(new ExecuteRequest(statements, tool.ReadOnly, tool.MaxRows, config.MaxResponseChars, _masking), ct).ConfigureAwait(false);
+        var strict = Strict(statements);
+        return await GuardedAsync(strict, () => connector.ExecuteAsync(new ExecuteRequest(statements, tool.ReadOnly, tool.MaxRows, config.MaxResponseChars, _masking, strict), ct)).ConfigureAwait(false);
+
+        StrictMasking? Strict(IReadOnlyList<SqlStatement> all) => _masking is { Strict: true } ? new StrictMasking(_masking, tool.Source.Id, dialect, all) : null;
 
         string Sql() => arguments.TryGetValue("sql", out var sql) && sql.ValueKind == JsonValueKind.String
             ? sql.GetString()!
             : throw new ToolException(ErrorCodes.Validation, "'sql' is required and must be a string.");
+    }
+
+    /// <summary>A database's error can quote a value (FR-10.5). The driver's exception has it too, so it isn't kept.</summary>
+    private static async Task<T> GuardedAsync<T>(StrictMasking? strict, Func<Task<T>> call)
+    {
+        try
+        {
+            return await call().ConfigureAwait(false);
+        }
+        catch (ToolException e) when (strict is not null && e.Code is ErrorCodes.Execution or ErrorCodes.SourceUnavailable)
+        {
+            throw new ToolException(e.Code, strict.Redact(e.Message));
+        }
     }
 
     public IDbConnector Connector(string sourceId) => _connectors[sourceId].Value;

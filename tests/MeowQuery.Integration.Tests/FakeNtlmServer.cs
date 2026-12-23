@@ -128,7 +128,7 @@ internal sealed class FakeNtlmServer : IDisposable
         _ => [tag, 0x82, (byte)(body.Length >> 8), (byte)body.Length, .. body],
     };
 
-    private static async Task<byte[]> ReadAsync(NetworkStream stream)
+    internal static async Task<byte[]> ReadAsync(NetworkStream stream)
     {
         using var message = new MemoryStream();
         var header = new byte[8];
@@ -143,7 +143,7 @@ internal sealed class FakeNtlmServer : IDisposable
         return message.ToArray();
     }
 
-    private static async Task WriteAsync(NetworkStream stream, byte[] body)
+    internal static async Task WriteAsync(NetworkStream stream, byte[] body)
     {
         var length = body.Length + 8;
         await stream.WriteAsync(new byte[] { 4, 1, (byte)(length >> 8), (byte)length, 0, 0, 1, 0 }.Concat(body).ToArray());

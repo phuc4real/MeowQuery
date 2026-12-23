@@ -68,9 +68,19 @@ public sealed class SqliteConnector(SourceConfig source, DefaultsConfig defaults
         return RunAsync(request.ReadOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate, "query", async (connection, token) =>
         {
             var formatter = new ResultFormatter(source.Id, request.MaxRows, request.MaxResponseChars, request.Masking);
+            request.Strict?.Use(request.Strict.Read(SqliteCatalog.ForMasking(connection)));
             foreach (var statement in request.Statements)
             {
-                await RunStatementAsync(connection, statement, formatter, request.Masking is not null, token).ConfigureAwait(false);
+                // The statement before may have made a view, say.
+                if (done > 0 && !request.ReadOnly) request.Strict?.Renew(request.Strict.Read(SqliteCatalog.ForMasking(connection)));
+                try
+                {
+                    await RunStatementAsync(connection, statement, formatter, request, token).ConfigureAwait(false);
+                }
+                catch (ToolException e) when (e.Code == ErrorCodes.MaskingViolation && done > 0 && !request.ReadOnly)
+                {
+                    throw new ToolException(e.Code, e.Message.Replace(" Nothing was executed.", "", StringComparison.Ordinal) + Where());
+                }
                 done++;
             }
             if (InTransaction(connection))
@@ -79,8 +89,10 @@ public sealed class SqliteConnector(SourceConfig source, DefaultsConfig defaults
                 formatter.AddMessage("MeowQuery: the transaction was still open at the end of the call, so it was rolled back. Put BEGIN and COMMIT in one call.");
             }
             return formatter.Complete();
-        }, ct, () => (request.Statements.Count > 1 ? $" (statement {done + 1} of {request.Statements.Count})" : "")
-            + (!request.ReadOnly && done > 0 ? $" The {done} statement(s) before it ran, and what they wrote is kept unless it was in an open transaction." : ""));
+        }, ct, Where);
+
+        string Where() => (request.Statements.Count > 1 ? $" (statement {done + 1} of {request.Statements.Count})" : "")
+            + (!request.ReadOnly && done > 0 ? $" The {done} statement(s) before it ran, and what they wrote is kept unless it was in an open transaction." : "");
     }
 
     /// <summary>Estimated: EXPLAIN QUERY PLAN on a read-only connection, which runs nothing and takes a write too. Actual: the same,
@@ -88,6 +100,11 @@ public sealed class SqliteConnector(SourceConfig source, DefaultsConfig defaults
     public Task<ExplainResult> ExplainAsync(ExplainRequest request, CancellationToken ct) =>
         RunAsync(request.Analyze ? SqliteOpenMode.ReadWrite : SqliteOpenMode.ReadOnly, "plan", (connection, token) =>
         {
+            if (request.Strict is { } strict)
+            {
+                strict.Use(strict.Read(SqliteCatalog.ForMasking(connection)));
+                strict.Check(request.Statement);
+            }
             if (request.Analyze) Run(connection, "BEGIN");
             var plan = Plan(connection, request.Statement.Text, token);
             if (!request.Analyze) return Task.FromResult(new ExplainResult("text", [plan], []));
@@ -215,9 +232,10 @@ public sealed class SqliteConnector(SourceConfig source, DefaultsConfig defaults
         Run(connection, "PRAGMA query_only = OFF");
     }
 
-    private static async Task RunStatementAsync(SqliteConnection connection, SqlStatement statement, ResultFormatter formatter, bool masking, CancellationToken ct)
+    private static async Task RunStatementAsync(SqliteConnection connection, SqlStatement statement, ResultFormatter formatter, ExecuteRequest request, CancellationToken ct)
     {
-        var views = masking ? SqliteCatalog.Views(connection) : null;
+        var strict = request.Strict?.Check(statement);
+        var views = request.Masking is not null ? SqliteCatalog.Views(connection) : null;
         using var command = Command(connection, statement.Text);
         using var reader = Start(command, ct);
         if (reader.FieldCount == 0)
@@ -227,7 +245,7 @@ public sealed class SqliteConnector(SourceConfig source, DefaultsConfig defaults
             formatter.AddAffected(statement.Text, changes ? reader.RecordsAffected : null);
             return;
         }
-        var more = await formatter.AddRowsAsync(statement.Text, reader, ct, origins: views is null ? null : Origins(reader, statement, views)).ConfigureAwait(false);
+        var more = await formatter.AddRowsAsync(statement.Text, reader, ct, origins: views is null ? null : Origins(reader, statement, views), strict: strict).ConfigureAwait(false);
         // INSERT … RETURNING: leaving it half-way could undo it.
         if (more && !statement.OnlyReads(SqlDialect.Sqlite))
             while (await reader.ReadAsync(ct).ConfigureAwait(false)) { }

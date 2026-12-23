@@ -115,14 +115,17 @@ public sealed class ProcessTests(ITestOutputHelper output)
         Assert.Equal(2, (await server.CloseAsync()).Code);
     }
 
-    [Fact]
-    public async Task Masking_says_at_startup_that_it_is_best_effort()
+    [Theory]
+    [InlineData("", "Masking is a guardrail, not access control")]
+    [InlineData("best-effort", "do not use it with real PII")]
+    public async Task Masking_says_at_startup_what_it_is_not(string mode, string expected)
     {
-        using var server = new ServerProcess(["--dsn", Unreachable], ("MEOWQUERY__Masking__Enabled", "true"), ("MEOWQUERY__Masking__Presets__0", "pii"));
+        (string, string)[] masking = [("MEOWQUERY__Masking__Enabled", "true"), ("MEOWQUERY__Masking__Presets__0", "pii")];
+        using var server = new ServerProcess(["--dsn", Unreachable], mode == "" ? masking : [.. masking, ("MEOWQUERY__Masking__Mode", mode)]);
         await server.AskAsync(ServerProcess.Initialize);
         var (code, _, _, stderr) = await server.CloseAsync();
         Assert.Equal(0, code);
-        Assert.Contains("Masking is best-effort in v1.0: do not use with real PII.", stderr);
+        Assert.Contains(expected, stderr);
         Assert.DoesNotContain("nothing is masked", stderr);
     }
 
@@ -161,7 +164,7 @@ public sealed class ProcessTests(ITestOutputHelper output)
         var (code, took, _, stderr) = await server.CloseAsync();
         Assert.Equal(0, code);
         Assert.True(took < TimeSpan.FromSeconds(1), took.ToString());
-        Assert.Contains("Masking is best-effort", stderr);
+        Assert.Contains("Masking is a guardrail", stderr);
     }
 
     [Fact]

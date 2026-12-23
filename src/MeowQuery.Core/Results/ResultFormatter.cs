@@ -50,8 +50,11 @@ public sealed class ResultFormatter
     /// <param name="read">Reads a column of the current row. Default: <see cref="CellWriter.Read"/>.</param>
     /// <param name="origins">Where each column comes from, for masking. Null for a column whose origin could not be read, which is
     /// then masked whole. Without the list, columns are matched by name.</param>
-    public async Task<bool> AddRowsAsync(string sql, DbDataReader reader, CancellationToken ct, Func<int, object?>? read = null, IReadOnlyList<IReadOnlyList<ColumnOrigin>?>? origins = null)
+    /// <param name="strict">What strict masking found in the SQL. It comes first: it sees through a UNION, where an origin is of
+    /// one part only.</param>
+    public async Task<bool> AddRowsAsync(string sql, DbDataReader reader, CancellationToken ct, Func<int, object?>? read = null, IReadOnlyList<IReadOnlyList<ColumnOrigin>?>? origins = null, ResultMasks? strict = null)
     {
+        var known = _masking is null ? null : strict?.Next(Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToList(), _masking.Unknown);
         var masks = Enumerable.Range(0, reader.FieldCount).Select(MaskOf).ToArray();
         var types = masks.Select((m, i) => m is null ? "" : reader.GetDataTypeName(i)).ToArray();
         var entry = new StringBuilder(Json(j =>
@@ -115,7 +118,7 @@ public sealed class ResultFormatter
         {
             if (_masking is null) return null;
             var name = reader.GetName(i);
-            var mask = origins is not null && origins[i] is null ? _masking.Unknown(name) : _masking.Find(_sourceId, name, origins?[i] ?? []);
+            var mask = known?[i] ?? (origins is not null && origins[i] is null ? _masking.Unknown(name) : _masking.Find(_sourceId, name, origins?[i] ?? []));
             if (mask is not null) _masked.Add(mask.Column);
             return mask;
         }
