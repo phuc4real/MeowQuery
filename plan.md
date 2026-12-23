@@ -3,7 +3,7 @@
 > Builds v1.0 of `product.md` (PRD v1.0.12): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). M4 built and used on a company server, version 1.0.1, also through MeowHub: **M4 done** (2026-12-23). **M5 done, v1.0.2 released** (2026-12-23). **v1.0.3 released** (2026-12-23), see the end of M5. **v1.1 built, not released yet** (2026-12-23), see the end of this file.
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). M4 built and used on a company server, version 1.0.1, also through MeowHub: **M4 done** (2026-12-23). **M5 done, v1.0.2 released** (2026-12-23). **v1.0.3 released** (2026-12-23), see the end of M5. **v1.1.0 released** (2026-12-24), see the end of this file.
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -325,7 +325,7 @@ The SQLite messages above, the license texts of the libraries in the package, an
 
 ## v1.1: strict masking, `GO`, Entra ID
 
-The owner's choice of what v1.1 is (PRD v1.1.1, D-27). Custom tools, database classification and the audit extensions are for later. Built 2026-12-23, version 1.1.0, **not released yet**.
+The owner's choice of what v1.1 is (PRD v1.1.1, D-27). Custom tools, database classification and the audit extensions are for later. Built 2026-12-23, version 1.1.0, **released 2026-12-24**.
 
 - [x] **Strict masking** (FR-10.5), the new default. `SqlReader` reads a statement from the tokens of the existing lexer, `MaskedDatabase` knows what is masked in this database (views, computed columns, synonyms, partitions, functions), `StrictMasking` ties both to a call.
   - **No parser (A-7), decided on paper and not measured:** ScriptDom knows only T-SQL, so two of three engines would need a reader of our own anyway. What the reader doesn't know is refused, and only where masked data is named, so gaps cost a refusal and not a leak.
@@ -349,6 +349,7 @@ The owner's choice of what v1.1 is (PRD v1.1.1, D-27). Custom tools, database cl
 - **Not tested:** a real Entra tenant or Azure SQL, `entra-service-principal` beyond its connection string, and SQL Server older than 2022 with strict masking.
 - [x] **Strict masking through MeowHub** (v0.4.0, 2026-12-23), with 1.1.0 packed from the `v1.1` branch and installed over 1.0.3, from Claude Code. The configs were left as they were: on SQLite and LocalDB, with masking on and no `Mode`, `UPPER(email)` showed the address with 1.0.3 and gives `MASKING_VIOLATION` now, as do `WHERE email …`, `DISTINCT email` and a plan of such a query. Renamed columns, subqueries, a CTE and a join come masked. `GO` splits, `GO 5` and `DELETE` are refused. On `kiri`, with masking off, nothing changed. The audit files have the calls, from client `MeowHub` for `claude-code`.
 - [x] **Docs:** the README is an overview with a quick start; the details moved to guides in `docs/`.
+- [x] **Release** (2026-12-24): tag `v1.1.0` on `dfd0818`, CI green, GitHub release with the tool package.
 - **To know when updating:** a config with masking on becomes strict. `"Mode": "best-effort"` brings the old behaviour back.
 
 ## Requirement map

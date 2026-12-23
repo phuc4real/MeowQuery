@@ -8,8 +8,8 @@
 | Databases | SQL Server, PostgreSQL, SQLite |
 | Transport | stdio (local only) |
 | License | MIT |
-| Status | **v1.0 released** (1.0.3). **v1.1 built**, not released yet |
-| Date | 2026-12-21, last changed 2026-12-23 |
+| Status | **v1.1 released** (1.1.0) |
+| Date | 2026-12-21, last changed 2026-12-24 |
 
 **Revision history**
 | Version | Change |
@@ -1087,7 +1087,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | Release | Items |
 |---|---|
 | **v1.0 Personal** | §5.1: M1–M3 released as 1.0.0, M4 and M5 as 1.0.2. **Done** |
-| **v1.1 Governance** | §5.2: strict masking, error redaction, `GO` separator, Entra ID. **Built**, not released yet |
+| **v1.1 Governance** | §5.2: strict masking, error redaction, `GO` separator, Entra ID. **Released** (1.1.0, 2026-12-24) |
 | **Later (on demand)** | Custom tools, DB classification, audit extensions, `health_check`, SSH tunnel, hot reload, OpenTelemetry, Docker image, NTLM on Linux/macOS, HTTP transport + auth, more engines |
 
 ---
