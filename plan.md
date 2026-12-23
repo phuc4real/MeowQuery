@@ -3,7 +3,7 @@
 > Builds v1.0 of `product.md` (PRD v1.0.11): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; the §11.2 release acceptance is left.
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, version 1.0.0; the tag and the GitHub release are left.
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -255,10 +255,17 @@ Built (2026-12-23).
 - [x] **MeowHub exit check** (FR-12 AC, manual): a MeowHub Debug build on a scratch data folder; every FR-12 AC item checked and recorded here, with the MeowHub commit used. Re-check FR-12.1 against that commit first (A-10).
   - Passed, by the owner (2026-12-23), on the owner's own MeowHub, installed v0.3.0 (`72a99a7`), instead of a Debug build. FR-12.1 was re-checked against that commit right after.
   - Seen in the audit file and MeowHub's server log: the 3 tools used from Claude Code; started with the database stopped, 3 tools listed, then `SOURCE_UNAVAILABLE` after 15.5 s; stopped after 10 idle minutes with "Stopped."; "no change" at the next start; the DSN with `***`.
-  - Not seen in those logs: a call that times out. That is covered by the host test (M1.5), which passed again the same day.
+  - Not seen in those logs: a call that times out. MeowHub's 30 s is covered by the host test (M1.5), which passed again the same day. MeowQuery's own limit was tried with the installed tool on `kiri`, without MeowHub: a heavy `SELECT` gave `TIMEOUT` after 41 s and was gone from the server. (`WAITFOR` can't be used for this: a read-only tool refuses it.)
   - Start-up on this laptop (i7-11390H), installed tool, 12 runs: median 893 ms, 653 to 1,256 ms. MeowHub's log shows about 2 to 3 s from "Starting" to "Started" (cold, with its own handshake).
   - The `kiri` database was made again on this machine by a new seed script (241,222 rows, 11 tables), kept outside the repo with its config. All 1,071 tests passed here too; the 3 explicit latency tests were not run.
-- [ ] **§11.2 release acceptance**, each item recorded with how it was checked. Tag `v1.0.0`, GitHub release with the tool package.
+- [x] **§11.2 release acceptance**, each item recorded with how it was checked (2026-12-23):
+  - **AC, locally and on Linux CI:** 1,071 tests pass on Windows, and the CI run of `eb9c2d9` is green. One exception: masking latency on SQL Server (D-26).
+  - **Corpus:** part of those tests, 213 refused statements for SQL Server and 225 for PostgreSQL, run against real servers. No write got through.
+  - **Tokens:** the gate of 400 is a protocol test.
+  - **Claude Code directly:** by the owner, with a config of its own and no MeowHub, on `kiri`. All 3 tools used; names and e-mails masked; a missing index found from the plan; `DELETE` and `WAITFOR` refused with `READONLY_VIOLATION`. The audit file has every call, from client `claude-code`.
+  - **MeowHub:** the exit check above.
+  - **Docs:** README, the box at the top and "Security".
+- [ ] **Release:** tag `v1.0.0`, GitHub release with the tool package.
 
 ### M4: `integrated` and `ntlm` (gated)
 

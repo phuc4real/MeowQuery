@@ -1019,12 +1019,12 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | **M5** (optional) | SQLite connector, `--demo` | about 2 weeks | |
 
 ### 11.2 v1.0 release acceptance (after M3)
-- [ ] All v1.0 AC in M1–M3's scope pass locally and on the Linux CI job.
-- [ ] Zero successful writes in the read-only corpus.
-- [ ] The 3 default tools are ≤ 400 tokens.
-- [ ] Verified with Claude Code over stdio, directly.
-- [ ] Verified behind MeowHub's gateway (FR-12 AC), against the MeowHub version current at release.
-- [ ] Docs include the guardrail caveats and the §5.3 real-PII release gate.
+- [x] All v1.0 AC in M1–M3's scope pass locally and on the Linux CI job.
+- [x] Zero successful writes in the read-only corpus.
+- [x] The 3 default tools are ≤ 400 tokens.
+- [x] Verified with Claude Code over stdio, directly.
+- [x] Verified behind MeowHub's gateway (FR-12 AC), against the MeowHub version current at release.
+- [x] Docs include the guardrail caveats and the §5.3 real-PII release gate.
 
 ### 11.3 Team pilot (later, on demand)
 - Starts only if other developers want to use MeowQuery (§13.5). It then brings back what §5.1 moved out: NuGet publishing, binaries, SBOM, Cursor and VS Code checks, a Windows CI job.
