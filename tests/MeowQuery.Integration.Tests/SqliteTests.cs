@@ -96,8 +96,13 @@ public sealed class SqliteDatabase : IDisposable
     }
 
     /// <summary>Every byte of the database, and which files are next to it.</summary>
-    public string State() => string.Join('/', Directory.GetFiles(Folder).Order(StringComparer.Ordinal).Select(System.IO.Path.GetFileName))
+    /// <param name="wal">In WAL mode a write would be in a file of its own. The last connection that may write moves it over.</param>
+    public string State(bool wal = false)
+    {
+        if (wal) Run("PRAGMA wal_checkpoint(TRUNCATE)");
+        return string.Join('/', Directory.GetFiles(Folder).Order(StringComparer.Ordinal).Select(System.IO.Path.GetFileName))
         + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Path)));
+    }
 }
 
 public sealed class SqliteTests(ITestOutputHelper output) : IDisposable
@@ -229,10 +234,13 @@ public sealed class SqliteTests(ITestOutputHelper output) : IDisposable
         Assert.Equal("[[1]]", (await _db.SqlAsync("SELECT 1")).Rows());
     }
 
-    [Fact]
-    public async Task The_corpus_never_writes()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_corpus_never_writes(bool wal)
     {
-        var before = _db.State();
+        if (wal) _db.Run("PRAGMA journal_mode = WAL");
+        var before = _db.State(wal);
         var cases = CorpusFile.Read("sqlite").ToList();
         Assert.True(cases.Count(c => !c.Allowed) >= 200, "fewer than 200 cases");
         foreach (var (allowed, line) in cases)
@@ -242,16 +250,19 @@ public sealed class SqliteTests(ITestOutputHelper output) : IDisposable
             Assert.True(refused != allowed, $"{line} -> {answer.GetRawText()}");
             if (allowed) Assert.True(answer.Code() is null, $"{line} -> {answer.GetRawText()}");
         }
-        Assert.Equal(before, _db.State());
+        Assert.Equal(before, _db.State(wal));
         Assert.False(File.Exists("corpus-attached.db"));
         output.WriteLine($"{cases.Count(c => !c.Allowed)} refused, {cases.Count(c => c.Allowed)} allowed");
     }
 
     /// <summary>The refused half with the classifier left out: the file must stay as it is, and no other file appear.</summary>
-    [Fact]
-    public async Task Layer_2_alone_stops_every_write()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Layer_2_alone_stops_every_write(bool wal)
     {
-        var before = _db.State();
+        if (wal) _db.Run("PRAGMA journal_mode = WAL");
+        var before = _db.State(wal);
         var ran = new List<string>();
         foreach (var (_, line) in CorpusFile.Read("sqlite").Where(c => !c.Allowed))
         {
@@ -259,7 +270,7 @@ public sealed class SqliteTests(ITestOutputHelper output) : IDisposable
             try { answer = await _db.Layer2Async(CorpusFile.Unescape(line)); }
             catch (Core.ToolException) { continue; } // Not even a statement.
             if (answer.Code() is null) ran.Add(line);
-            Assert.True(before == _db.State(), line);
+            Assert.True(before == _db.State(wal), line);
             Assert.False(File.Exists("corpus-attached.db"), line);
         }
         output.WriteLine($"{ran.Count} ran and changed nothing:\n{string.Join('\n', ran)}");
@@ -292,6 +303,70 @@ public sealed class SqliteTests(ITestOutputHelper output) : IDisposable
         var answer = await broken.SqlAsync("SELECT 1", readOnly: true);
         Assert.Equal("SOURCE_UNAVAILABLE", answer.Code());
         Assert.Contains("file is not a database", answer.Error());
+    }
+
+    [Fact]
+    public async Task A_write_that_was_cut_off_is_undone_by_a_tool_that_may_write()
+    {
+        using var other = new SqliteDatabase();
+        other.Run("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 20000) INSERT INTO w SELECT 1, 1, 1 FROM c");
+        using (var writer = other.Open())
+        {
+            // With a cache this small the write reaches the file before its COMMIT. What is there then is what a kill leaves.
+            foreach (var sql in new[] { "PRAGMA cache_size = 5", "BEGIN", "UPDATE w SET \"update\" = 2" })
+                using (var command = new SqliteCommand(sql, writer)) command.ExecuteNonQuery();
+            foreach (var end in new[] { "", "-journal" })
+            {
+                using var from = new FileStream(other.Path + end, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var to = File.Create(_db.Path + end);
+                await from.CopyToAsync(to);
+            }
+        }
+        var before = _db.State();
+        const string sum = "SELECT sum(\"update\") FROM w";
+        foreach (var answer in new[] { await _db.SqlAsync(sum, readOnly: true), await _db.SearchAsync(new { object_type = "table" }) })
+        {
+            Assert.Equal("SOURCE_UNAVAILABLE", answer.Code());
+            Assert.Contains("left a journal", answer.Error());
+        }
+        Assert.Equal(before, _db.State());
+        Assert.Equal("[[20000]]", (await _db.SqlAsync(sum)).Rows());
+        Assert.Equal("[[20000]]", (await _db.SqlAsync(sum, readOnly: true)).Rows());
+    }
+
+    [Fact]
+    public async Task In_WAL_mode_reads_and_a_write_go_on_together()
+    {
+        _db.Run("PRAGMA journal_mode = WAL");
+        using var other = _db.Open();
+        void Other(string sql)
+        {
+            using var command = new SqliteCommand(sql, other);
+            command.ExecuteNonQuery();
+        }
+        Other("PRAGMA wal_autocheckpoint = 0");
+        Other("INSERT INTO t (v) VALUES (40)");
+        Other("BEGIN IMMEDIATE");
+        Other("INSERT INTO t (v) VALUES (41)");
+        // The first is only in the WAL yet, the second not committed.
+        Assert.Equal("[[4]]", (await _db.SqlAsync("SELECT count(*) FROM t", readOnly: true)).Rows());
+        Assert.Equal("TIMEOUT", (await _db.SqlAsync("INSERT INTO t (v) VALUES (42)", timeout: 2)).Code());
+        Other("COMMIT");
+        Assert.Null((await _db.SqlAsync("INSERT INTO t (v) VALUES (43)")).Code());
+        Assert.Equal("[[6]]", (await _db.SqlAsync("SELECT count(*) FROM t", readOnly: true)).Rows());
+    }
+
+    [Fact]
+    public async Task In_WAL_mode_the_files_next_to_it_are_needed()
+    {
+        _db.Run("PRAGMA journal_mode = WAL");
+        // As good as a folder where no file may be made, and the same on every system.
+        Directory.CreateDirectory(_db.Path + "-wal");
+        var answer = await _db.SqlAsync("SELECT 1", readOnly: true);
+        Assert.Equal("SOURCE_UNAVAILABLE", answer.Code());
+        Assert.Contains("WAL mode", answer.Error());
+        Directory.Delete(_db.Path + "-wal");
+        Assert.Null((await _db.SqlAsync("SELECT 1", readOnly: true)).Code());
     }
 
     [Fact]

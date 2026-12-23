@@ -183,10 +183,20 @@ public sealed class SqliteConnector(SourceConfig source, DefaultsConfig defaults
         {
             if (connection == _memory) Release(connection);
             else connection.Dispose();
-            if (e is SqliteException s && s.SqliteErrorCode != raw.SQLITE_INTERRUPT) throw Unavailable(Describe(s), e);
+            if (e is SqliteException s && s.SqliteErrorCode != raw.SQLITE_INTERRUPT) throw Unavailable(Describe(s) + Hint(s), e);
             throw;
         }
     }
+
+    /// <summary>What to do about a file that is fine but can't be opened (FR-1.4). SQLite's own text leads nowhere.</summary>
+    private string Hint(SqliteException e) => e.SqliteErrorCode switch
+    {
+        raw.SQLITE_READONLY when e.SqliteExtendedErrorCode == raw.SQLITE_READONLY_ROLLBACK =>
+            ". A write was cut off and left a journal next to the file, and a read-only connection can't undo it. Nothing committed is lost. Any statement of an execute_sql that is not read-only undoes it, and so does another program that opens the file for writing.",
+        raw.SQLITE_CANTOPEN when File.Exists(_file) =>
+            ". The file is there. If it is in WAL mode, SQLite needs the files -wal and -shm next to it, even to read, and may not be allowed to make or open them.",
+        _ => "",
+    };
 
     private ToolException Unavailable(string reason, Exception? cause = null) =>
         new(ErrorCodes.SourceUnavailable, $"Cannot open source '{source.Id}' ({source}): {reason}", cause);

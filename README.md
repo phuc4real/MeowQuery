@@ -86,6 +86,13 @@ SQL is split into statements at each `;`. On SQL Server everything from a `DECLA
 - **Passwords** come from `${VAR}`. They are replaced by `***` in MeowQuery's messages, log and audit log.
 - **SQLite has no logins:** whoever can read the file sees all of it, and a tool without `ReadOnly` can `ATTACH` other files. A tool that may write creates a missing file at its first `execute_sql`.
 
+### SQLite files
+
+- **"A write was cut off and left a journal":** a program was killed, or MeowQuery stopped, during a large write. Nothing committed is lost, but a read-only tool can't undo the rest. Run any statement with an `execute_sql` that is not read-only, or open the file once in a program that may write.
+- **WAL mode over a network path is not supported.** SQLite needs shared memory for it, so a reader can miss rows without an error. Use a local file, or another journal mode.
+- **WAL mode on a read-only tool** can leave an empty `-wal` and a `-shm` file next to the database. In a folder where they can't be made, the database can't be read.
+- **`analyze` of a large write** counts against `QueryTimeout`, and undoing it takes some seconds more.
+
 ### Windows authentication (SQL Server)
 
 - **`integrated`** connects as the Windows user that runs MeowQuery: `sqlserver://host/database?authentication=integrated`. Prefer it on a machine in the domain: it can use Kerberos.

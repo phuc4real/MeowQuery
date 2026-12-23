@@ -295,7 +295,12 @@ Built (2026-12-23). 1,427 tests on Windows (Core 1,084, integration 302, protoco
 - **The package grew from 5 to 22 MB**: SQLite's native library for every platform.
 - **Start-up**, 11 runs each in turn on a busy machine: 1.0.1 min 572, median 843 ms; with SQLite min 592, median 898 ms.
 - **Release** (2026-12-23): tag `v1.0.2` on `5c1f2cb`, CI green, GitHub release with the tool package. It includes 1.0.1, which had none.
-- **Not tested:** SQLite sources through MeowHub, a database in WAL mode, on a network drive, or above a few MB.
+- **Tried after the release** (2026-12-23, the installed 1.0.2 as a host runs it):
+  - **WAL mode:** reads go on during another program's write and see what is only in the WAL; 20 writes at once; recovers after a kill. The database file stays the same byte for byte on a read-only tool, but an empty `-wal` and a `-shm` can stay next to it.
+  - **2 GB, 8 million rows:** a lookup by key or index about 0.1 s or less, a full scan about 10 s, at most 63 MB of memory; time limit, stop and masking as they should be. `analyze` of an `UPDATE` of 1 million rows passed 50 s and took 5 s more to undo. With 100,000 rows: about 4.3 s, against about 3 s in plain SQLite from Python (another build of SQLite).
+  - **UNC path to a share of the same machine:** fine in the default mode. In WAL mode a reader over the path missed a row written through the local path, with no error: not supported (README).
+  - **Found:** after a large write is cut off (kill or stop), the journal stays and every read-only tool failed with "attempt to write a readonly database". It now says what to do (FR-1.4), and so does a WAL database whose extra files can't be made. With tests, and the corpus now runs in WAL mode too. Not released yet.
+- **Not tested:** SQLite sources through MeowHub, and a share on another machine.
 
 ## Requirement map
 

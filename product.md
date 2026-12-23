@@ -32,6 +32,7 @@
 | v1.0.11 | **D-26:** SQL Server is excepted from the 10% masking latency limit (FR-10 AC). **MeowHub re-check** against `72a99a7` (v0.3.0): what MeowQuery relies on is unchanged; secrets are found in more escaped forms, a slow answer begins after 5 s, Omni and `_fields` moved from M8 to M12, and `_fields` can be turned off per server (O-7 answered). O-5 closed. The package is portable, not ReadyToRun (§5.1, §8), as built since M1.5 |
 | v1.0.12 | Settled while building M4 (FR-1.6, spike S5): SqlClient's pool can't tell two `ntlm` sources apart by itself, so each has its own connection string; no reconnect inside a command; after a login the domain refused, no new try for 5 minutes, against account lockout |
 | v1.0.13 | Settled while building M5 (SQLite, `--demo`; spike S6): no attached databases on a read-only tool, since `VACUUM INTO` writes a file even there; pragmas that change the whole process are refused on every tool; SQL with a NUL is refused (FR-4.1); locks and the time limit (FR-4.3); how columns are followed, views included (FR-10.4); a missing file (FR-1.4); the demo database is built in memory from `demo/demo.sql` (FR-8) |
+| v1.0.14 | SQLite files tried in WAL mode, at 2 GB, over a network path and after a write that was cut off (FR-1.4): what a read-only tool says when a journal or a WAL file stops it; WAL over a network path is not supported |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -228,6 +229,8 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 - `--validate` (FR-7) is the explicit connectivity check.
 - SQLite files are created only if at least one tool on the source is not read-only, as in DBHub **[Fact]**, and only on first use, since startup does no database I/O. When every tool on the source is read-only, startup checks that the file exists and fails if it doesn't. The first `execute_sql` of a tool that may write makes the file; until then the other tools answer `SOURCE_UNAVAILABLE`, and `--validate` accepts that it is missing.
 - A SQLite source has no pool: each call opens the file and closes it, so that no idle connection keeps it locked. A `:memory:` database lives in one connection until MeowQuery ends. In a raw `ConnectionString`, `Password`, `Mode=Memory` and `file:` URIs are refused.
+- **A write that was cut off** (a killed program, or a stop during a large write) can leave a journal next to the SQLite file. Only a connection that may write can undo it. A read-only tool doesn't, since that would change the file: it answers `SOURCE_UNAVAILABLE` and says what to do. Nothing committed is lost.
+- **WAL mode:** to read, SQLite needs the files `-wal` and `-shm` next to the database, and makes them if they are missing, also for a read-only tool. The database file itself stays as it is. If they can't be made, the answer is `SOURCE_UNAVAILABLE` with that reason. Over a network path WAL is not supported, as SQLite says itself: a reader can miss rows without an error.
 
 **FR-1.5 SQL Server `integrated`.**
 - Uses `Integrated Security=true` with the identity of the current process (SSPI on Windows: Kerberos, or NTLM fallback).
