@@ -170,6 +170,25 @@ public sealed class SqliteStrictMaskingTests : StrictMaskingTests
         var answer = await SqlAsync($"ATTACH '{other}' AS o; CREATE TABLE o.staff (id int, email text); INSERT INTO o.staff VALUES (1, 'x@y.test'); SELECT email AS a FROM o.staff; SELECT upper(email) FROM o.staff");
         Assert.Equal(ErrorCodes.MaskingViolation, answer.Code());
     }
+
+    [Fact]
+    public async Task A_full_text_table_takes_the_mask_of_its_content()
+    {
+        // A5: an external-content FTS5 table over a masked table, and B7: over a masked view, take that table's or view's mask.
+        _db.Run("CREATE VIRTUAL TABLE notes_fts USING fts5(notes, content='people')", "INSERT INTO notes_fts(notes_fts) VALUES ('rebuild')",
+            "CREATE VIEW v_mail AS SELECT id, email FROM people", "CREATE VIRTUAL TABLE mail_fts USING fts5(email, content='v_mail')");
+        Assert.Equal(ErrorCodes.MaskingViolation, (await SqlAsync("SELECT upper(notes) FROM notes_fts")).Code());
+        Assert.Equal("""[["***"]]""", (await SqlAsync("SELECT notes FROM notes_fts")).Rows());
+        Assert.Equal(ErrorCodes.MaskingViolation, (await SqlAsync("SELECT upper(email) FROM mail_fts")).Code());
+    }
+
+    [Fact]
+    public async Task An_attach_of_the_same_file_keeps_the_mask()
+    {
+        // B7: a rule names 'main', but the same database reached under another schema (ATTACH of its own file) still has it: an
+        // expression over its masked column is refused, where without the rule it would have run.
+        Assert.Equal(ErrorCodes.MaskingViolation, (await SqlAsync($"ATTACH '{_db.Path}' AS o; SELECT upper(notes) FROM o.people")).Code());
+    }
 }
 
 /// <summary>FR-10.5: the masking corpus of each engine, on the engine itself. All data is made up.</summary>

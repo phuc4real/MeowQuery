@@ -71,6 +71,11 @@ public sealed class MaskedDatabase
         {
             var tokens = SqlReader.Names(statement.Tokens, Dialect);
             if (Unreadable(tokens) is { } what) throw SqlReader.Violation($"'{what}' can show masked data in ways that MeowQuery can't follow, so strict masking refuses it.");
+            // A routine whose body reads masked data could copy it into an unmasked column, out of a trigger say, where no later
+            // statement names it for strict masking to catch. The body may be a string the lexer doesn't look into, so check it here
+            // before the Touches gate (spike B8).
+            if (HasMasks && CreatesRoutine(tokens) && HidesTokens(tokens))
+                throw SqlReader.Violation("A function or procedure whose body reads masked data could copy it where it isn't masked, so strict masking refuses it.");
             if (!Touches(tokens)) return null;
             return new SqlReader(this, tokens, lenient: false).Script();
         }
@@ -79,6 +84,18 @@ public sealed class MaskedDatabase
     internal bool Touched(SqlStatement statement)
     {
         lock (_gate) return Touches(SqlReader.Names(statement.Tokens, Dialect));
+    }
+
+    /// <summary>A CREATE or ALTER of a function or procedure, whose body is what B8 checks. A table, view, index or trigger is not one.</summary>
+    private static bool CreatesRoutine(List<SqlToken> tokens)
+    {
+        if (tokens.Count == 0 || !(tokens[0].Is("CREATE") || tokens[0].Is("ALTER"))) return false;
+        for (var i = 1; i < Math.Min(tokens.Count, 9); i++)
+        {
+            if (tokens[i].Is("FUNCTION") || tokens[i].Is("PROC") || tokens[i].Is("PROCEDURE")) return true;
+            if (tokens[i].Is("TABLE") || tokens[i].Is("VIEW") || tokens[i].Is("INDEX") || tokens[i].Is("TRIGGER") || tokens[i].Is("RULE")) return false;
+        }
+        return false;
     }
 
     /// <summary>Whether a name in an error message is one that the message may show.</summary>
@@ -152,10 +169,17 @@ public sealed class MaskedDatabase
         {
             return true;
         }
-        return Unreadable(tokens) is not null || Touches(tokens)
-            || (Dialect.IsPostgres && tokens.Any(t => t.Is("EXECUTE")))
+        return HidesTokens(tokens);
+    }
+
+    /// <summary>The same test over tokens already read, for a routine's body as it is being created (spike B8).</summary>
+    internal bool HidesTokens(IReadOnlyList<SqlToken> tokens)
+    {
+        var list = tokens as List<SqlToken> ?? [.. tokens];
+        return Unreadable(list) is not null || Touches(list)
+            || (Dialect.IsPostgres && list.Any(t => t.Is("EXECUTE")))
             // PostgreSQL keeps a function's body in a string.
-            || tokens.Any(t => t.Kind == SqlTokenKind.String && t.Text.StartsWith('$') && Hides(Unquote(t.Text)));
+            || list.Any(t => t.Kind == SqlTokenKind.String && t.Text.StartsWith('$') && Hides(Unquote(t.Text)));
     }
 
     /// <summary>Case, accents and full-width letters count for nothing: with some collations SQL Server takes <c>ｅｍáｉｌ</c> for
@@ -288,6 +312,12 @@ public sealed class MaskedDatabase
     /// <summary>The first name that no check of columns could cover.</summary>
     private string? Unreadable(List<SqlToken> tokens)
     {
+        // standard_conforming_strings = off makes the server read a string differently than the lexer, so a masked value slips past
+        // (spike B3). The name can hide in a string: set_config('standard_conforming_strings', …), ALTER ROLE/DATABASE … SET ….
+        if (HasMasks && Dialect.IsPostgres && tokens.Any(t =>
+            (t.Kind is SqlTokenKind.Word or SqlTokenKind.QuotedName && Fold(t.Text) == "standard_conforming_strings")
+            || (t.Kind == SqlTokenKind.String && Unquote(t.Text).Equals("standard_conforming_strings", StringComparison.OrdinalIgnoreCase))))
+            return "standard_conforming_strings";
         for (var i = 0; i < tokens.Count; i++)
         {
             var token = tokens[i];
@@ -299,7 +329,19 @@ public sealed class MaskedDatabase
                 if (_blocked.Contains(name) || (Dialect.IsPostgres && name.StartsWith("dblink", StringComparison.Ordinal))) return token.Text;
                 // An escaped name can spell any other.
                 if (Dialect.IsPostgres && token.Is("U") && next.IsSymbol('&') && i + 2 < tokens.Count && tokens[i + 2].Kind is SqlTokenKind.QuotedName or SqlTokenKind.String) return "U&";
-                if (Dialect.IsTSql && (token.Is("EXEC") || token.Is("EXECUTE")) && (next.IsSymbol('(') || (next.Kind == SqlTokenKind.Word && next.Text[0] == '@' && !(i + 2 < tokens.Count && tokens[i + 2].IsSymbol('='))))) return $"{token.Text} of a string";
+                if (Dialect.IsTSql && (token.Is("EXEC") || token.Is("EXECUTE")))
+                {
+                    // EXEC @rc = @p runs @p; the return-value assignment comes first, so look past it.
+                    var at = next.Kind == SqlTokenKind.Word && next.Text[0] == '@' && i + 2 < tokens.Count && tokens[i + 2].IsSymbol('=') ? i + 3 : i + 1;
+                    var arg = at < tokens.Count ? tokens[at] : default;
+                    if (arg.IsSymbol('(') || (arg.Kind == SqlTokenKind.Word && arg.Text.Length > 0 && arg.Text[0] == '@' && !(at + 1 < tokens.Count && tokens[at + 1].IsSymbol('=')))) return $"{token.Text} of a string";
+                }
+                // These change what the result sets are, so the masks would line up with the wrong one.
+                if (Dialect.IsTSql && token.Is("SET") && (next.Is("STATISTICS") || next.Is("SHOWPLAN_XML") || next.Is("SHOWPLAN_ALL") || next.Is("SHOWPLAN_TEXT") || next.Is("FMTONLY") || next.Is("NOEXEC"))) return $"SET {next.Text}";
+                // Reads raw pages or other sessions, past the column checks.
+                if (Dialect.IsTSql && token.Is("DBCC")) return next.Kind == SqlTokenKind.Word ? $"DBCC {next.Text}" : "DBCC";
+                // USE switches the database, so what follows it is read against the wrong catalog.
+                if (Dialect.IsTSql && token.Is("USE") && tokens.Skip(i + 2).Any(t => !t.IsSymbol(';'))) return "USE with more SQL in the batch";
                 if (Dialect.IsPostgres && i == 0 && token.Is("DO") && tokens.Any(t => t.Kind == SqlTokenKind.String && Hides(Unquote(t.Text)))) return "DO";
             }
             if (_links.Contains(name)) return $"{token.Text} (a synonym for another database)";

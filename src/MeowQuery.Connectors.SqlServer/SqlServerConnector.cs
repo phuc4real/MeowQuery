@@ -210,8 +210,18 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
                 do
                 {
                     // NextResultAsync skips the query's own rows: they are never returned.
-                    if (reader.FieldCount != 1 || reader.GetName(0) != PlanColumn) continue;
-                    while (await reader.ReadAsync(deadline.Token).ConfigureAwait(false)) plans.Add(reader.GetString(0));
+                    if (reader.FieldCount != 1 || reader.GetName(0) != PlanColumn || reader.GetFieldType(0) != typeof(string)) continue;
+                    // The SQL can name a result column like the plan's to smuggle its rows out, and an int column there gave an error
+                    // (spike B1). A real plan is a ShowPlan XML document, so take the result set only when every row is one.
+                    var rows = new List<string>();
+                    var genuine = true;
+                    while (await reader.ReadAsync(deadline.Token).ConfigureAwait(false))
+                    {
+                        var value = reader.GetString(0);
+                        genuine &= value.StartsWith("<ShowPlanXML", StringComparison.Ordinal);
+                        rows.Add(value);
+                    }
+                    if (genuine) plans.AddRange(rows);
                 }
                 while (await reader.NextResultAsync(deadline.Token).ConfigureAwait(false));
             }

@@ -211,7 +211,7 @@ internal sealed class SqlReader
             if (word.Is("TRIGGER") || word.Is("RULE") || word.Is("POLICY")) throw Lost();
             if (word.Is("VIEW") || word.Is("FUNCTION") || word.Is("PROC") || word.Is("PROCEDURE"))
             {
-                // What it shows is worked out from the database when it is used.
+                // What it shows is worked out from the database when it is used; a body that reads masked data is refused in Check (B8).
                 _at = _tokens.Count;
                 return null;
             }
@@ -235,6 +235,8 @@ internal sealed class SqlReader
                     return null;
                 }
                 else if (Now.Is("SELECT")) throw Lost();
+                // T-SQL needs no ';' before the next statement, so one may follow the table on the same line: it is read on its own.
+                else if (Dialect.IsTSql && depth == 0 && (IsDml(Now) || Now.Is("MERGE") || Now.Is("EXEC") || Now.Is("EXECUTE"))) return null;
             }
             return null;
         }
@@ -284,8 +286,11 @@ internal sealed class SqlReader
         scope.Sources.Add(Named(Chain(), scope));
         if (Dialect.IsTSql && Take("WITH")) _at++;
         if (!Now.Is("ADD") && !Now.Is("DROP")) throw Violation("Strict masking takes only ADD and DROP in an ALTER TABLE of a table with masked columns: other changes can take a mask away.");
+        var depth = 0;
         for (; _at < _tokens.Count && !Now.IsSymbol(';'); _at++)
-            if ((Now.Is("CHECK") || Now.Is("AS")) && Peek(1).IsSymbol('('))
+            if (Now.IsSymbol('(')) depth++;
+            else if (Now.IsSymbol(')')) depth--;
+            else if ((Now.Is("CHECK") || Now.Is("AS")) && Peek(1).IsSymbol('('))
             {
                 // It is tried on every row, and may fail.
                 var end = CloseOf(_at + 1);
@@ -293,6 +298,8 @@ internal sealed class SqlReader
                 _at = end;
             }
             else if (Now.Is("RENAME") || Now.Is("USING") || Now.Is("SWITCH") || Now.Is("ATTACH") || Now.Is("INHERIT") || Now.Is("ALTER") || (Dialect.IsTSql && Now.Is("SELECT"))) throw Lost();
+            // T-SQL needs no ';' before the next statement, so one may follow the table change: it is read on its own.
+            else if (Dialect.IsTSql && depth == 0 && (IsDml(Now) || Now.Is("MERGE") || Now.Is("EXEC") || Now.Is("EXECUTE"))) return null;
         return null;
     }
 
@@ -312,7 +319,9 @@ internal sealed class SqlReader
         if (name.Count == 0) throw Lost();
         if (only || Now.IsSymbol('*')) { if (Now.IsSymbol('*')) _at++; }
         var known = name.Count == 1 && scope.Cte(name[0]) is not null || _db.Relations(name.Count > 1 ? name[^2] : null, name[^1]).Count > 0;
-        var target = known ? Named(name, scope) : new Source(name[^1], [], true);
+        // A CTE of the target's name shadows the table only on SQL Server; elsewhere UPDATE/DELETE writes the real table, so a CTE
+        // called "people" must not hide that people's columns are masked.
+        var target = known ? Named(name, Dialect.IsTSql ? scope : new Scope(null)) : new Source(name[^1], [], true);
         while (Dialect.IsTSql && Now.Is("WITH") && Peek(1).IsSymbol('(')) { _at++; SkipBrackets(); }
         if (Take("AS")) target = target with { Name = NextName() };
         else if (!insert && IsAlias(Now)) target = target with { Name = NextName() };
