@@ -306,6 +306,8 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
             }
             while (await reader.NextResultAsync(ct).ConfigureAwait(false));
             if (!hasRows) formatter.AddAffected(statement.Text, reader.RecordsAffected >= 0 ? reader.RecordsAffected : null);
+            // A write that also returns rows (INSERT … OUTPUT) added no count entry, but the audit still needs what it changed (spike D7).
+            else if (!stopped && reader.RecordsAffected >= 0) formatter.RecordAffected(reader.RecordsAffected);
         }
         finally
         {

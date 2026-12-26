@@ -428,7 +428,9 @@ public sealed class PostgresSettingsTests
     {
         var b = Built(new ConfigInput(new Dictionary<string, string> { ["P"] = "a;b='c" }, Dsn: "postgresql://u:${P}@h:5433/db?search_path=app"));
         Assert.Equal(("h", 5433, "db", "u", "a;b='c", "app"), (b.Host, b.Port, b.Database, b.Username, b.Password, b.SearchPath));
-        Assert.Equal((SslMode.Prefer, GssEncryptionMode.Disable, 15, 10, "MeowQuery"), (b.SslMode, b.GssEncryptionMode, b.Timeout, b.MaxPoolSize, b.ApplicationName));
+        // A remote host must encrypt, so no one in the middle can turn TLS off (spike D1); localhost has no network to protect.
+        Assert.Equal((SslMode.Require, GssEncryptionMode.Disable, 15, 10, "MeowQuery"), (b.SslMode, b.GssEncryptionMode, b.Timeout, b.MaxPoolSize, b.ApplicationName));
+        Assert.Equal(SslMode.Prefer, Built(new ConfigInput(new Dictionary<string, string>(), Dsn: "postgresql://u@localhost/db")).SslMode);
         var source = new SourceConfig { Id = "x", Engine = DbEngine.PostgreSql, ConnectionString = "Host=h;Timeout=15;Maximum Pool Size=3;Application Name=mine;Multiplexing=true", MaxPoolSize = 10 };
         var raw = new NpgsqlConnectionStringBuilder(PostgresConnector.ConnectionString(source, new DefaultsConfig(1, 1, 5)));
         Assert.Equal((15, 3, "mine", false), (raw.Timeout, raw.MaxPoolSize, raw.ApplicationName, raw.Multiplexing));

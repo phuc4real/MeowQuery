@@ -1,5 +1,6 @@
 using System.Data;
 using System.Diagnostics;
+using System.Net;
 using MeowQuery.Core;
 using MeowQuery.Core.Configuration;
 using MeowQuery.Core.Connectors;
@@ -444,6 +445,13 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
+    /// <summary>A host with no network between it and MeowQuery, where TLS buys nothing: loopback, or a Unix-domain socket (a path, or
+    /// '@' for an abstract one). An empty host is the default socket.</summary>
+    private static bool IsLocal(string? host) =>
+        string.IsNullOrEmpty(host) || host.StartsWith('/') || host.StartsWith('@')
+        || host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+        || (IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip));
+
     /// <summary>The server ends the session after these.</summary>
     private static bool IsFatal(PostgresException e) => e.InvariantSeverity is "FATAL" or "PANIC";
 
@@ -482,7 +490,8 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
                 PostgresSslMode.Require => source.SslRootCert is null ? SslMode.Require : SslMode.VerifyCA,
                 PostgresSslMode.VerifyCa => SslMode.VerifyCA,
                 PostgresSslMode.VerifyFull => SslMode.VerifyFull,
-                _ => source.SslRootCert is null ? SslMode.Prefer : SslMode.VerifyCA,
+                // Prefer lets someone in the middle turn TLS off (spike D1). A remote host must encrypt; set SslMode to choose otherwise.
+                _ => source.SslRootCert is not null ? SslMode.VerifyCA : IsLocal(source.Host) ? SslMode.Prefer : SslMode.Require,
             };
         }
         // Tried before TLS, it would take the place of the certificate checks above.

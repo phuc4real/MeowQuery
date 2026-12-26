@@ -34,6 +34,7 @@ public sealed class MaskedDatabase
     private readonly ILookup<string, DbRoutine> _routines;
     private readonly HashSet<string> _elsewhere;
     private readonly HashSet<string> _links;
+    private readonly HashSet<string> _schemas;
     private readonly HashSet<string> _blocked;
     private readonly Dictionary<DbRelation, IReadOnlyList<MaskedColumn>> _columns = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<DbRoutine, bool> _tainted = new(ReferenceEqualityComparer.Instance);
@@ -51,6 +52,7 @@ public sealed class MaskedDatabase
         _routines = catalog.Routines.ToLookup(r => Fold(r.Name));
         _elsewhere = [.. catalog.Elsewhere.Select(Fold)];
         _links = [.. catalog.Links.Select(Fold)];
+        _schemas = [.. catalog.Relations.Select(r => Fold(r.Schema))];
         _blocked = dialect.IsTSql ? TSqlBlocked : dialect.IsPostgres ? PostgresBlocked : SqliteBlocked;
         _names = new(() => [.. catalog.Relations.SelectMany(r => r.Columns.Select(c => c.Name).Append(r.Name).Append(r.Schema)).Concat(catalog.Routines.Select(r => r.Name)).Concat(catalog.OtherNames).Select(Fold)]);
         HasMasks = catalog.Relations.Any(r => r.Columns.Any(c => Own(r, c) is not null));
@@ -344,9 +346,10 @@ public sealed class MaskedDatabase
                 if (Dialect.IsTSql && token.Is("USE") && tokens.Skip(i + 2).Any(t => !t.IsSymbol(';'))) return "USE with more SQL in the batch";
                 if (Dialect.IsPostgres && i == 0 && token.Is("DO") && tokens.Any(t => t.Kind == SqlTokenKind.String && Hides(Unquote(t.Text)))) return "DO";
             }
-            if (_links.Contains(name)) return $"{token.Text} (a synonym for another database)";
-            // server.database.schema.table or database.schema.table, where a part may be empty.
-            if (next.IsSymbol('.') && !(i > 0 && tokens[i - 1].IsSymbol('.')) && _elsewhere.Contains(name))
+            if (HasMasks && _links.Contains(name)) return $"{token.Text} (a synonym for another database)";
+            // server.database.schema.table or database.schema.table, where a part may be empty. A name that is also a schema of this
+            // database (Sales.Customer.id) is one of its own, not another database's.
+            if (HasMasks && next.IsSymbol('.') && !(i > 0 && tokens[i - 1].IsSymbol('.')) && _elsewhere.Contains(name) && !_schemas.Contains(name))
             {
                 var dots = 0;
                 var last = i;

@@ -45,6 +45,8 @@ public sealed class SqlTests
     [InlineData("SELECT ';' /* /* ; */ ; */; SELECT \"a;b\"", "SELECT ';'|SELECT \"a;b\"")]
     [InlineData("CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 1; SELECT 2; END; SELECT 3", "CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 1; SELECT 2; END|SELECT 3")]
     [InlineData("SELECT 1 AS begin; SELECT 2", "SELECT 1 AS begin|SELECT 2")]
+    // A ';' inside brackets separates nothing at the top level (spike D9).
+    [InlineData("CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO log VALUES (1); UPDATE c SET n = 1); SELECT 3", "CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO log VALUES (1); UPDATE c SET n = 1)|SELECT 3")]
     public void Postgres_statements(string sql, string expected) => Assert.Equal(expected.Split('|'), Split(sql, SqlDialect.PostgreSql));
 
     [Theory]

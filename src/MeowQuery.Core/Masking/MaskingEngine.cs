@@ -70,9 +70,19 @@ public sealed class MaskingEngine
         {
             var plain = Plain(candidate);
             foreach (var (names, endings, strategy, first, last) in Pii)
-                if (names.Contains(plain) || endings.Any(e => plain.EndsWith(e, StringComparison.Ordinal))) return new ColumnMask(shown, strategy, first, last, _salt);
+                if (names.Contains(plain) || endings.Any(e => EndsWithField(candidate, e))) return new ColumnMask(shown, strategy, first, last, _salt);
         }
         return null;
+    }
+
+    /// <summary>The docs promise <c>*_phone</c>, not <c>headphone</c> (spike D4): the ending is the column's last field, so it stands
+    /// alone or follows a separator or a camelCase hump.</summary>
+    private static bool EndsWithField(string name, string ending)
+    {
+        if (name.Length < ending.Length || !name.EndsWith(ending, StringComparison.OrdinalIgnoreCase)) return false;
+        if (name.Length == ending.Length) return true;
+        var before = name[name.Length - ending.Length - 1];
+        return before is '_' or '-' or ' ' || (char.IsLower(before) && char.IsUpper(name[name.Length - ending.Length]));
     }
 
     internal bool IsExcluded(string source, ColumnOrigin origin) => _exclude.Any(e => e.Matches(source, origin));

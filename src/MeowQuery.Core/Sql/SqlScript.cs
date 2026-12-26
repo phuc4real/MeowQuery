@@ -92,6 +92,9 @@ public static class SqlScript
         int Depth(int i)
         {
             var token = tokens[i];
+            // A ';' inside brackets separates nothing at the top level: CREATE RULE … DO ALSO (a; b) is one statement (spike D9).
+            if (token.IsSymbol('(')) return depth + 1;
+            if (token.IsSymbol(')')) return depth > 0 ? depth - 1 : depth;
             if (token.Is("BEGIN"))
             {
                 var next = i + 1 < tokens.Count ? tokens[i + 1] : default;
