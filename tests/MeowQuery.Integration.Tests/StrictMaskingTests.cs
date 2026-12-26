@@ -84,6 +84,27 @@ public sealed class SqlServerStrictMaskingTests(SqlServerFixture server) : Stric
         await SqlServerFixture.RunAsync(_db.ConnectionString, ["EXEC sp_rename 'stock.label', 'full_name', 'COLUMN'"]);
         Assert.Equal(ErrorCodes.MaskingViolation, (await CallAsync(ToolKind.ExecuteSql, new { sql = "SELECT UPPER(full_name) FROM stock" }, config)).Code());
     }
+
+    [Fact]
+    public async Task Uncommitted_ddl_in_another_session_doesnt_block_the_call()
+    {
+        // D12: a second session's uncommitted DDL holds a lock on sys.objects. Without a bound the stamp read would wait on it and
+        // block every strict call (SELECT 1 too); with SET LOCK_TIMEOUT the read gives up and the call reuses the known catalog.
+        var config = Strict();
+        Assert.Equal("[[1]]", (await CallAsync(ToolKind.ExecuteSql, new { sql = "SELECT id FROM stock" }, config)).Rows());
+
+        await using var blocker = Connect();
+        await blocker.OpenAsync();
+        await using var tx = await blocker.BeginTransactionAsync();
+        await using (var ddl = new SqlCommand("CREATE TABLE zz_blocker (id int)", (SqlConnection)blocker, (SqlTransaction)tx))
+            await ddl.ExecuteNonQueryAsync();
+
+        // Must finish (on the cached catalog) within the bound rather than hang on the uncommitted DDL.
+        var answer = await CallAsync(ToolKind.ExecuteSql, new { sql = "SELECT id FROM stock" }, config).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal("[[1]]", answer.Rows());
+
+        await tx.RollbackAsync();
+    }
 }
 
 public sealed class Postgres13StrictMaskingTests(PostgresFixture server) : PostgresStrictMaskingTests(server, 13);
