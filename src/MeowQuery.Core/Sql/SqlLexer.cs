@@ -36,7 +36,8 @@ public static partial class SqlLexer
             else if (c == '"') AddName('"');
             else if (c == '[' && !dialect.IsPostgres) AddName(']');
             else if (c == '`' && dialect.IsSqlite) AddName('`');
-            else if (dialect.IsSqlite && c is '$' or '@' or ':' or '#' && HasBrackets(sql, i, dialect))
+            // A ':' that runs into another ':' can't begin a ':'-parameter, so it's a plain symbol: don't scan the run (it made the lexer O(n²), spike C8).
+            else if (dialect.IsSqlite && c is '$' or '@' or ':' or '#' && !(c == ':' && next == ':') && HasBrackets(sql, i, dialect))
                 throw new ToolException(ErrorCodes.Validation, "A parameter name with '(' in it is not supported. Nothing was executed.");
             else if (c == '$' && dialect.IsPostgres && DollarTag(sql, i, dialect) is { } tag)
             {

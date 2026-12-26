@@ -21,8 +21,8 @@ public sealed class MaskingTests
     public void Off_is_no_engine() => Assert.Null(MaskingEngine.For(new MaskingConfig { PiiPreset = true }));
 
     [Theory]
-    [InlineData("email Email_Address WORK-EMAIL work_email", MaskingStrategy.Email)]
-    [InlineData("phone PhoneNumber mobile home_phone card_number CreditCard PAN first_name LastName full_name middle_name customer_name ContactName", MaskingStrategy.Partial)]
+    [InlineData("email Email_Address WORK-EMAIL work_email workEmail", MaskingStrategy.Email)]
+    [InlineData("phone PhoneNumber mobile home_phone homePhone card_number CreditCard PAN first_name LastName full_name middle_name customer_name ContactName", MaskingStrategy.Partial)]
     [InlineData("ssn national_id passport_number TaxId citizen_id id_card_number street_address AddressLine1 address_line2 home_address postal_code ZipCode ip_address ClientIp", MaskingStrategy.Full)]
     [InlineData("dob date_of_birth BirthDate birthday", MaskingStrategy.RedactType)]
     public void The_preset_knows(string columns, MaskingStrategy strategy)
@@ -41,6 +41,10 @@ public sealed class MaskingTests
     [InlineData("company")]
     [InlineData("created_at")]
     [InlineData("")]
+    // The ending is a whole field, not a substring: the docs promise *_phone, not these (spike D4).
+    [InlineData("headphone")]
+    [InlineData("smartphone")]
+    [InlineData("microphone")]
     public void The_preset_leaves(string column) => Assert.Null(Engine().Find("dev", column, From(column)));
 
     [Fact]

@@ -144,6 +144,9 @@ public sealed class ResultFormatter
         }));
     }
 
+    /// <summary>The rows a write changed, for the audit, when it also returned rows (INSERT … OUTPUT) so no count entry was added (D7).</summary>
+    public void RecordAffected(int affected) => _affected = (_affected ?? 0) + affected;
+
     /// <summary>PRINT output, a NOTICE.</summary>
     public void AddMessage(string text)
     {

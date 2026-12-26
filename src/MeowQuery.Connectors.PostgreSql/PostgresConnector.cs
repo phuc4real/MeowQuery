@@ -1,5 +1,6 @@
 using System.Data;
 using System.Diagnostics;
+using System.Net;
 using MeowQuery.Core;
 using MeowQuery.Core.Configuration;
 using MeowQuery.Core.Connectors;
@@ -102,8 +103,10 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
             var transaction = false;
             foreach (var statement in request.Statements)
             {
-                // The statement before may have made a view, say.
-                if (done > 0 && !reads[done - 1]) request.Strict?.Renew(await _masked.ReadAsync(connection, request.Strict, deadline.Token).ConfigureAwait(false));
+                // The statement before may have made a view, say. Transaction control and SET change no catalog, and re-reading it
+                // between BEGIN and SET TRANSACTION ISOLATION LEVEL would make that fail with 25001 (spike C6).
+                if (done > 0 && !reads[done - 1] && !IsCatalogStable(request.Statements[done - 1]))
+                    request.Strict?.Renew(await _masked.ReadAsync(connection, request.Strict, deadline.Token).ConfigureAwait(false));
                 transaction |= statement.Tokens[0].Is("BEGIN") || statement.Tokens[0].Is("START");
                 // Stopping a statement ends its transaction, so one that writes, or that runs in the user's own, goes to its end.
                 var number = done;
@@ -442,8 +445,20 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
+    /// <summary>A host with no network between it and MeowQuery, where TLS buys nothing: loopback, or a Unix-domain socket (a path, or
+    /// '@' for an abstract one). An empty host is the default socket.</summary>
+    private static bool IsLocal(string? host) =>
+        string.IsNullOrEmpty(host) || host.StartsWith('/') || host.StartsWith('@')
+        || host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+        || (IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip));
+
     /// <summary>The server ends the session after these.</summary>
     private static bool IsFatal(PostgresException e) => e.InvariantSeverity is "FATAL" or "PANIC";
+
+    /// <summary>Transaction control and SET leave the catalog as it was, so there is no need to read it again after them (spike C6).</summary>
+    private static bool IsCatalogStable(SqlStatement statement) =>
+        statement.Tokens.Count > 0 && (statement.Tokens[0].Is("BEGIN") || statement.Tokens[0].Is("START") || statement.Tokens[0].Is("SET")
+            || statement.Tokens[0].Is("SAVEPOINT") || statement.Tokens[0].Is("COMMIT") || statement.Tokens[0].Is("ROLLBACK") || statement.Tokens[0].Is("RELEASE"));
 
     private static string Describe(Exception e, string? sql = null)
     {
@@ -475,7 +490,8 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
                 PostgresSslMode.Require => source.SslRootCert is null ? SslMode.Require : SslMode.VerifyCA,
                 PostgresSslMode.VerifyCa => SslMode.VerifyCA,
                 PostgresSslMode.VerifyFull => SslMode.VerifyFull,
-                _ => source.SslRootCert is null ? SslMode.Prefer : SslMode.VerifyCA,
+                // Prefer lets someone in the middle turn TLS off (spike D1). A remote host must encrypt; set SslMode to choose otherwise.
+                _ => source.SslRootCert is not null ? SslMode.VerifyCA : IsLocal(source.Host) ? SslMode.Prefer : SslMode.Require,
             };
         }
         // Tried before TLS, it would take the place of the certificate checks above.

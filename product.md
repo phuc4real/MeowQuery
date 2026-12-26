@@ -8,8 +8,8 @@
 | Databases | SQL Server, PostgreSQL, SQLite |
 | Transport | stdio (local only) |
 | License | MIT |
-| Status | **v1.1 released** (1.1.0) |
-| Date | 2026-12-21, last changed 2026-12-24 |
+| Status | **v1.1 released** (1.1.1) |
+| Date | 2026-12-21, last changed 2026-12-26 |
 
 **Revision history**
 | Version | Change |
@@ -36,6 +36,7 @@
 | v1.0.15 | Brought in line with what is built, before 1.0.3: the v1.0 AC are ticked, except `integrated` on a Windows machine in a domain, which was not tried; the package carries the license texts of its libraries (§8); solution layout (§9.1), test tools (§10), roadmap (§12); secrets come from the environment only (§8) |
 | v1.1.0 | **v1.1 rescoped (D-27) and built:** strict masking, `GO`, Entra ID. Custom tools, database classification and the audit extensions move to later (§5.4). **Strict masking (FR-10.5)** as built: it is the default, it follows columns through subqueries, CTEs and views, and refuses what it can't follow; `DISTINCT`, `UNION` without `ALL`, copies to unmasked places, other databases and names that show data or SQL of others are refused too; error messages lose their values. A-7 settled: the custom lexer with a reader of our own, no ScriptDom. The 10% latency limit is not met by strict mode (FR-10 AC). **Entra ID (FR-1.8):** three modes, none of them interactive. **`GO` (FR-2.3).** What real PII needs is new in §5.3 |
 | v1.1.1 | **D-28:** strict masking is excepted from the 10% latency limit, on all three engines (FR-10 AC). Measured again first, with the same outcome |
+| v1.1.2 | **Security audit of 1.1.0 and hardening (software release 1.1.1, 2026-12-26).** A review found strict masking (FR-10.5) could be bypassed on all three engines, including through a read-only tool; all of it is now refused, with the known-good SQL near each case still running. **Decision:** a remote PostgreSQL source with no `SslMode` set now requires TLS, where 1.1.0 would accept plaintext (FR-1.2). No requirement changed; the fixes bring the build in line with FR-10.5 as written. Findings are in `backlog.md` |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -1087,7 +1088,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | Release | Items |
 |---|---|
 | **v1.0 Personal** | §5.1: M1–M3 released as 1.0.0, M4 and M5 as 1.0.2. **Done** |
-| **v1.1 Governance** | §5.2: strict masking, error redaction, `GO` separator, Entra ID. **Released** (1.1.0, 2026-12-24) |
+| **v1.1 Governance** | §5.2: strict masking, error redaction, `GO` separator, Entra ID. **Released** (1.1.0, 2026-12-24); strict masking hardened after a security audit in **1.1.1** (2026-12-26) |
 | **Later (on demand)** | Custom tools, DB classification, audit extensions, `health_check`, SSH tunnel, hot reload, OpenTelemetry, Docker image, NTLM on Linux/macOS, HTTP transport + auth, more engines |
 
 ---

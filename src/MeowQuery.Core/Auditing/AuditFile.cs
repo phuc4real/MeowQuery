@@ -70,14 +70,23 @@ public sealed partial class AuditFile(string directory, AuditRolling rolling, lo
                 stream.Dispose();
                 continue;
             }
-            if (stream.Length > 0)
+            // From here a throw must still close the handle, or the file stays locked (spike D8).
+            try
             {
-                // A process killed while it wrote leaves half a line.
-                stream.Position = stream.Length - 1;
-                if (stream.ReadByte() != '\n') stream.WriteByte((byte)'\n');
+                if (stream.Length > 0)
+                {
+                    // A process killed while it wrote leaves half a line.
+                    stream.Position = stream.Length - 1;
+                    if (stream.ReadByte() != '\n') stream.WriteByte((byte)'\n');
+                }
+                DeleteOld(path);
+                return stream;
             }
-            DeleteOld(path);
-            return stream;
+            catch
+            {
+                stream.Dispose();
+                throw;
+            }
         }
         throw new IOException($"every audit file in '{directory}' is in use");
     }

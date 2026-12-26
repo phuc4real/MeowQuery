@@ -148,9 +148,13 @@ internal static class ReadOnlyCheck
     /// <summary>For every tool, not only the read-only ones.</summary>
     public static void CheckProcess(SqlStatement statement)
     {
-        if (statement.Tokens.Any(t => t.Is("PRAGMA")) && statement.Tokens.Select(NameOf).FirstOrDefault(n => n is not null && SqliteProcessPragmas.Contains(n)) is { } name)
+        if (statement.Tokens.Any(t => t.Is("PRAGMA")) && statement.Tokens.Select(PragmaName).FirstOrDefault(n => n is not null && SqliteProcessPragmas.Contains(n)) is { } name)
             throw new ToolException(ErrorCodes.Validation, $"PRAGMA {name.ToLowerInvariant()} changes MeowQuery itself, not the database, so no tool takes it. Nothing was executed.");
     }
+
+    /// <summary>A pragma name can be given as a string too: PRAGMA 'hard_heap_limit' = 1 (spike C7).</summary>
+    private static string? PragmaName(SqlToken token) =>
+        token.Kind == SqlTokenKind.String ? token.Text.Trim('\'').ToUpperInvariant() : NameOf(token);
 
     private static void CheckSqlite(IReadOnlyList<SqlToken> tokens)
     {

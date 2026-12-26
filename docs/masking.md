@@ -22,7 +22,7 @@ Masking is off by default. This turns it on for the columns that the `pii` prese
 ## Which columns
 
 - **Rules:** `Match` is `source.schema.table.column`, where `*` stands for any text and case doesn't matter. The most specific rule wins, and a rule wins over the preset.
-- **Preset `pii`:** goes by exact column names, ignoring `_`, `-`, spaces and case: `email`, `*_email`, `phone`, `*_phone`, `mobile`, `ssn`, `national_id`, `passport_number`, `tax_id`, `first_name`, `full_name`, `customer_name`, `date_of_birth`, `street_address`, `postal_code`, `ip_address`, `card_number` and a few more. It is short on purpose: `address` or `name` is not in it. Write rules for the rest.
+- **Preset `pii`:** goes by exact column names, ignoring `_`, `-`, spaces and case: `email`, `*_email`, `phone`, `*_phone`, `mobile`, `ssn`, `national_id`, `passport_number`, `tax_id`, `first_name`, `full_name`, `customer_name`, `date_of_birth`, `street_address`, `postal_code`, `ip_address`, `card_number` and a few more. An ending such as `*_email` or `*_phone` matches a whole final field — `work_email`, `workEmail`, `home_phone` — not any word that only ends in those letters, so `headphone` is left alone. It is short on purpose: `address` or `name` is not in it. Write rules for the rest.
 - **`Exclude`:** only takes away what the preset found.
 
 `search_objects` marks the masked columns at `full` detail.
@@ -58,7 +58,7 @@ When a database has masked columns, some things are refused there because they s
 
 ### Good to know
 
-- A view's columns are masked when what is behind them is. If MeowQuery can't read a view's definition, all its columns are masked. On SQL Server `GRANT VIEW DEFINITION TO <user>` helps. If the view is harmless, `Exclude` its columns.
+- A view's columns are masked when what is behind them is. If MeowQuery can't read a view's definition, all its columns are masked. On SQL Server `GRANT VIEW DEFINITION TO <user>` helps; the new right is picked up at the next schema change on that database, or on restart. If the view is harmless, `Exclude` its columns.
 - The database's errors and messages lose the values they quote. A name can be lost with them.
 - `search_objects` doesn't mark a view's column that is masked only for what is behind it. `execute_sql` masks it all the same.
 - Each call takes longer than without masking, to ask the database whether its tables have changed: about 0.4 to 5 ms on a local database, most on SQL Server. Over a network it may be more.

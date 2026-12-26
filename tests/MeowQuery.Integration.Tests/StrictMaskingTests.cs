@@ -84,6 +84,27 @@ public sealed class SqlServerStrictMaskingTests(SqlServerFixture server) : Stric
         await SqlServerFixture.RunAsync(_db.ConnectionString, ["EXEC sp_rename 'stock.label', 'full_name', 'COLUMN'"]);
         Assert.Equal(ErrorCodes.MaskingViolation, (await CallAsync(ToolKind.ExecuteSql, new { sql = "SELECT UPPER(full_name) FROM stock" }, config)).Code());
     }
+
+    [Fact]
+    public async Task Uncommitted_ddl_in_another_session_doesnt_block_the_call()
+    {
+        // D12: a second session's uncommitted DDL holds a lock on sys.objects. Without a bound the stamp read would wait on it and
+        // block every strict call (SELECT 1 too); with SET LOCK_TIMEOUT the read gives up and the call reuses the known catalog.
+        var config = Strict();
+        Assert.Equal("[[1]]", (await CallAsync(ToolKind.ExecuteSql, new { sql = "SELECT id FROM stock" }, config)).Rows());
+
+        await using var blocker = Connect();
+        await blocker.OpenAsync();
+        await using var tx = await blocker.BeginTransactionAsync();
+        await using (var ddl = new SqlCommand("CREATE TABLE zz_blocker (id int)", (SqlConnection)blocker, (SqlTransaction)tx))
+            await ddl.ExecuteNonQueryAsync();
+
+        // Must finish (on the cached catalog) within the bound rather than hang on the uncommitted DDL.
+        var answer = await CallAsync(ToolKind.ExecuteSql, new { sql = "SELECT id FROM stock" }, config).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal("[[1]]", answer.Rows());
+
+        await tx.RollbackAsync();
+    }
 }
 
 public sealed class Postgres13StrictMaskingTests(PostgresFixture server) : PostgresStrictMaskingTests(server, 13);
@@ -169,6 +190,25 @@ public sealed class SqliteStrictMaskingTests : StrictMaskingTests
         var other = Path.Combine(_db.Folder, "other.db");
         var answer = await SqlAsync($"ATTACH '{other}' AS o; CREATE TABLE o.staff (id int, email text); INSERT INTO o.staff VALUES (1, 'x@y.test'); SELECT email AS a FROM o.staff; SELECT upper(email) FROM o.staff");
         Assert.Equal(ErrorCodes.MaskingViolation, answer.Code());
+    }
+
+    [Fact]
+    public async Task A_full_text_table_takes_the_mask_of_its_content()
+    {
+        // A5: an external-content FTS5 table over a masked table, and B7: over a masked view, take that table's or view's mask.
+        _db.Run("CREATE VIRTUAL TABLE notes_fts USING fts5(notes, content='people')", "INSERT INTO notes_fts(notes_fts) VALUES ('rebuild')",
+            "CREATE VIEW v_mail AS SELECT id, email FROM people", "CREATE VIRTUAL TABLE mail_fts USING fts5(email, content='v_mail')");
+        Assert.Equal(ErrorCodes.MaskingViolation, (await SqlAsync("SELECT upper(notes) FROM notes_fts")).Code());
+        Assert.Equal("""[["***"]]""", (await SqlAsync("SELECT notes FROM notes_fts")).Rows());
+        Assert.Equal(ErrorCodes.MaskingViolation, (await SqlAsync("SELECT upper(email) FROM mail_fts")).Code());
+    }
+
+    [Fact]
+    public async Task An_attach_of_the_same_file_keeps_the_mask()
+    {
+        // B7: a rule names 'main', but the same database reached under another schema (ATTACH of its own file) still has it: an
+        // expression over its masked column is refused, where without the rule it would have run.
+        Assert.Equal(ErrorCodes.MaskingViolation, (await SqlAsync($"ATTACH '{_db.Path}' AS o; SELECT upper(notes) FROM o.people")).Code());
     }
 }
 

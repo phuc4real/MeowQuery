@@ -10,7 +10,8 @@ internal sealed class PostgresMasking
     private const string Stamp = """
         SELECT concat_ws('/', (SELECT count(*) || ',' || sum(xmin::text::bigint) FROM pg_catalog.pg_class WHERE oid >= 16384), (SELECT count(*) || ',' || sum(xmin::text::bigint) FROM pg_catalog.pg_attribute WHERE attrelid >= 16384),
             (SELECT count(*) || ',' || sum(xmin::text::bigint) FROM pg_catalog.pg_rewrite WHERE oid >= 16384), (SELECT count(*) || ',' || sum(xmin::text::bigint) FROM pg_catalog.pg_proc WHERE oid >= 16384),
-            (SELECT count(*) || ',' || sum(xmin::text::bigint) FROM pg_catalog.pg_inherits), pg_catalog.pg_my_temp_schema(), current_user)
+            (SELECT count(*) || ',' || sum(xmin::text::bigint) FROM pg_catalog.pg_inherits),
+            (SELECT count(*) || ',' || sum(xmin::text::bigint) FROM pg_catalog.pg_namespace WHERE oid >= 16384), pg_catalog.pg_my_temp_schema(), current_user)
         """;
 
     private const string Schemas = "n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast') AND NOT pg_catalog.pg_is_other_temp_schema(n.oid)";

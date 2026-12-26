@@ -22,6 +22,10 @@ public sealed class SqliteConnector(SourceConfig source, DefaultsConfig defaults
     /// <summary>Virtual machine steps between two looks at the token.</summary>
     private const int StepsPerCheck = 1_000;
 
+    /// <summary>The most characters a LIKE or GLOB pattern may have. Longer than any real pattern, short enough that one match can't run
+    /// for long (spike C8). SQLite's own default is 50,000.</summary>
+    private const int LikePatternLimit = 4_096;
+
     private readonly string _file = source.FilePath ?? Memory;
 
     /// <summary>Writes go one at a time (§8), and so does everything on the one connection of a <c>:memory:</c> database.</summary>
@@ -69,10 +73,17 @@ public sealed class SqliteConnector(SourceConfig source, DefaultsConfig defaults
         {
             var formatter = new ResultFormatter(source.Id, request.MaxRows, request.MaxResponseChars, request.Masking);
             request.Strict?.Use(request.Strict.Read(SqliteCatalog.ForMasking(connection)));
+            // Reading the whole catalog before every statement of a writable call is slow (spike C2). Only a DDL or an ATTACH/DETACH can
+            // change what masking must know, and both move the schema stamp, so re-read only when it has.
+            var stamp = request.Strict is not null && !request.ReadOnly ? SchemaStamp(connection) : null;
             foreach (var statement in request.Statements)
             {
                 // The statement before may have made a view, say.
-                if (done > 0 && !request.ReadOnly) request.Strict?.Renew(request.Strict.Read(SqliteCatalog.ForMasking(connection)));
+                if (done > 0 && !request.ReadOnly && request.Strict is not null && SchemaStamp(connection) is var now && now != stamp)
+                {
+                    request.Strict.Renew(request.Strict.Read(SqliteCatalog.ForMasking(connection)));
+                    stamp = now;
+                }
                 try
                 {
                     await RunStatementAsync(connection, statement, formatter, request, token).ConfigureAwait(false);
@@ -186,6 +197,9 @@ public sealed class SqliteConnector(SourceConfig source, DefaultsConfig defaults
             }
             // The driver has no way to stop a statement, and sqlite3_interrupt misses one that is about to start.
             raw.sqlite3_progress_handler(connection.Handle!, StepsPerCheck, _ => token.IsCancellationRequested ? 1 : 0, null!);
+            // A LIKE or GLOB runs inside one VM step, so the progress handler can't cut it off: a long pattern makes it run past the
+            // timeout (spike C8). This caps the pattern, not the data, so real queries aren't touched.
+            raw.sqlite3_limit(connection.Handle!, raw.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, LikePatternLimit);
             // The file is read only now.
             WhenFree(connection, () => Run(connection, "SELECT count(*) FROM sqlite_schema"), token);
             if (mode == SqliteOpenMode.ReadOnly)
@@ -315,6 +329,23 @@ public sealed class SqliteConnector(SourceConfig source, DefaultsConfig defaults
     }
 
     private static bool InTransaction(SqliteConnection connection) => raw.sqlite3_get_autocommit(connection.Handle!) == 0;
+
+    /// <summary>The attached databases and each one's schema version: it changes on a DDL, and the list changes on ATTACH or DETACH, so
+    /// an unchanged stamp means the catalog masking reads is still current (spike C2). Cheap next to reading the catalog.</summary>
+    private static string SchemaStamp(SqliteConnection connection)
+    {
+        var schemas = new List<string>();
+        using (var command = Command(connection, "SELECT name FROM pragma_database_list"))
+        using (var reader = command.ExecuteReader())
+            while (reader.Read()) schemas.Add(reader.GetString(0));
+        var stamp = new System.Text.StringBuilder();
+        foreach (var schema in schemas)
+        {
+            using var command = Command(connection, $"PRAGMA \"{schema.Replace("\"", "\"\"", StringComparison.Ordinal)}\".schema_version");
+            stamp.Append(schema).Append(':').Append(command.ExecuteScalar()).Append(';');
+        }
+        return stamp.ToString();
+    }
 
     private static SqliteCommand Command(SqliteConnection connection, string sql) => new(sql, connection);
 

@@ -101,6 +101,61 @@ public sealed class StrictMaskingTests
         Assert.Contains(two, message);
     }
 
+    /// <summary>The bypasses found in the v1.1.0 audit (backlog.md), each now refused.</summary>
+    [Theory]
+    // A1: a PostgreSQL operator's operand taken for an alias.
+    [InlineData("postgres", "SELECT id, '' OPERATOR(pg_catalog.||) email FROM people")]
+    // A3: a position with a word next to it, or inside a grouping construct.
+    [InlineData("sqlite", "SELECT id, email FROM people ORDER BY 2 COLLATE BINARY")]
+    [InlineData("postgres", "SELECT id, email FROM people ORDER BY 2 USING <")]
+    [InlineData("postgres", "SELECT DISTINCT ON (2) id, ssn FROM people")]
+    [InlineData("postgres", "SELECT ssn, count(*) FROM people GROUP BY ROLLUP(1)")]
+    [InlineData("postgres", "SELECT ssn FROM people GROUP BY GROUPING SETS ((1))")]
+    [InlineData("postgres", "SELECT ssn, count(*) FROM people GROUP BY DISTINCT 1")]
+    // A4: SQLite "x IN t" against a masked table or CTE.
+    [InlineData("sqlite", "WITH q AS (SELECT ssn FROM people) SELECT id FROM stock WHERE id IN q")]
+    [InlineData("sqlite", "SELECT id FROM stock WHERE id IN people")]
+    // A8: extension functions and functional notation of a masked function.
+    [InlineData("postgres", "SELECT * FROM crosstab('SELECT 1, 1, email FROM people') AS t(a int, b text)")]
+    [InlineData("postgres", "SELECT s.get_mail FROM stock s")]
+    // B2: a CTE that shadows the real UPDATE/DELETE target.
+    [InlineData("sqlite", "WITH people AS (SELECT 'x' AS email, 1 AS id, 2 AS total) UPDATE people SET total = total RETURNING id, upper(email)")]
+    [InlineData("postgres", "WITH people AS (SELECT 'x' AS email, 1 AS id) DELETE FROM people RETURNING id, upper(email)")]
+    // B4: EXEC @rc = @p of a name put together at run time.
+    [InlineData("sqlserver", "DECLARE @p sysname = N'x'; EXEC @rc = @p N'SELECT 1'")]
+    // B5: a statement that follows a CREATE TABLE, ALTER TABLE or USE with no ';'.
+    [InlineData("sqlserver", "CREATE TABLE #x (a int) UPDATE s SET label = p.email FROM stock s JOIN people p ON p.id = s.id")]
+    [InlineData("sqlserver", "ALTER TABLE stock ADD z int UPDATE s SET label = p.email FROM stock s JOIN people p ON p.id = s.id")]
+    [InlineData("sqlserver", "USE other SELECT id FROM people")]
+    // B6: SET that changes which result sets come back.
+    [InlineData("sqlserver", "SET STATISTICS XML ON SELECT id, email AS q FROM people")]
+    // B3: standard_conforming_strings off makes the lexer read strings differently than the server, including when the name hides in a string.
+    [InlineData("postgres", "SET standard_conforming_strings = off")]
+    [InlineData("postgres", "SELECT set_config('standard_conforming_strings', 'off', false), email FROM people")]
+    [InlineData("postgres", "ALTER ROLE app SET standard_conforming_strings = off")]
+    // B8: a function or procedure whose body reads masked data, which a trigger could then copy into an unmasked column.
+    [InlineData("sqlserver", "CREATE FUNCTION leak() RETURNS nvarchar(100) AS BEGIN RETURN (SELECT email FROM people) END")]
+    [InlineData("postgres", "CREATE OR REPLACE FUNCTION leak() RETURNS text LANGUAGE sql AS $$ SELECT email FROM people $$")]
+    [InlineData("postgres", "CREATE PROCEDURE launder() LANGUAGE plpgsql AS $$ BEGIN UPDATE stock SET label = (SELECT email FROM people); END $$")]
+    // A8: DBCC and other past-the-column-check reads.
+    [InlineData("sqlserver", "DBCC PAGE(1, 1, 1, 1)")]
+    public void The_audit_bypasses_are_refused(string engine, string sql) => Assert.NotNull(Refused(Database(engine), engine, sql));
+
+    /// <summary>These leaked masked data in v1.0's behaviour but are legitimate, so they must still run.</summary>
+    [Theory]
+    // A number inside a function's arguments is not a position, even when the result has a masked column.
+    [InlineData("postgres", "SELECT id, ssn FROM people ORDER BY abs(1)")]
+    [InlineData("postgres", "SELECT id, label FROM stock ORDER BY 2 COLLATE \"C\"")]
+    [InlineData("postgres", "SELECT id, label FROM stock GROUP BY ROLLUP(1, 2)")]
+    [InlineData("sqlserver", "SELECT id, label FROM stock ORDER BY 2")]
+    [InlineData("sqlserver", "ALTER TABLE people ADD extra int")]
+    [InlineData("sqlserver", "CREATE TABLE #x (a int, b int)")]
+    // B3/B8: a setting with nothing to do with strings, and a routine whose body reads nothing masked, still run.
+    [InlineData("postgres", "SET work_mem = '64MB'")]
+    [InlineData("postgres", "CREATE FUNCTION addone(n int) RETURNS int LANGUAGE sql AS $$ SELECT n + 1 $$")]
+    [InlineData("sqlserver", "CREATE FUNCTION addone(@n int) RETURNS int AS BEGIN RETURN @n + 1 END")]
+    public void Legitimate_sql_near_the_bypasses_still_runs(string engine, string sql) => Assert.Null(Refused(Database(engine), engine, sql));
+
     /// <summary>What names nothing masked isn't read at all, so SQL that the reader doesn't know still runs.</summary>
     [Theory]
     [InlineData("MERGE stock t USING folder_x s ON s.id = t.id WHEN MATCHED THEN DELETE;")]
@@ -134,6 +189,10 @@ public sealed class StrictMaskingTests
     [InlineData("Địa_Chỉ", "dia_chi")]
     [InlineData("e\u200bmail", "email")]
     [InlineData("\ud83d", "\ud83d")]
+    // A collation may expand a letter to two: paßport_number is the column passport_number.
+    [InlineData("paßport_number", "passport_number")]
+    [InlineData("Œuvre", "oeuvre")]
+    [InlineData("æon", "aeon")]
     public void Names_are_compared_loosely(string name, string plain) => Assert.Equal(plain, MaskedDatabase.Fold(name));
 
     [Fact]
@@ -147,7 +206,8 @@ public sealed class StrictMaskingTests
         {
             ("converting the nvarchar value 'John' to int", "converting the nvarchar value '***' to int"),
             ("converting the nvarchar value 'O'Brien' to int", "converting the nvarchar value '***' to int"),
-            ("Invalid column name 'n'. Object 's.people', value 'abc'.", "Invalid column name 'n'. Object 's.people', value 'abc'."),
+            // A value is redacted even when it stands in the SQL, so it can't be used as an oracle; a catalog name is kept.
+            ("Invalid column name 'n'. Object 's.people', value 'abc'.", "Invalid column name 'n'. Object 's.people', value '***'."),
             ("The duplicate key value is (john (jr), 5).", "The duplicate key value is (***)."),
             ("invalid input: \"John\"", "invalid input: \"***\""),
             ("mail to john.doe@acme.test failed", "mail to *** failed"),

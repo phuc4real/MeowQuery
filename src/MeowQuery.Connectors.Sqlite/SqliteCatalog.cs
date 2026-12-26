@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MeowQuery.Core.Connectors;
 using MeowQuery.Core.Masking;
 using Microsoft.Data.Sqlite;
@@ -22,14 +23,13 @@ internal static class SqliteCatalog
         {
             ObjectType.Schema => Read("SELECT $schema WHERE $schema LIKE $pattern", r => new DbObject(r.GetString(0))),
             ObjectType.Table or ObjectType.View => Relations(),
-            ObjectType.Column => Read($"""
-                SELECT {ColumnFields}, t.name FROM ({Tables} AND type <> 'shadow') t JOIN pragma_table_xinfo(t.name, 'main') c
-                WHERE c.hidden <> 1 AND c.name LIKE $pattern AND ($table IS NULL OR t.name = $table COLLATE NOCASE) ORDER BY t.name, c.cid LIMIT $limit
+            // Per table, so one of a module that isn't loaded, or a broken view, fails only itself and not the whole search (spike C5).
+            ObjectType.Column => PerTable($"""
+                SELECT {ColumnFields}, t.name FROM (SELECT $name AS name) t JOIN pragma_table_xinfo(t.name, 'main') c WHERE c.hidden <> 1 AND c.name LIKE $pattern ORDER BY c.cid
                 """, r => new DbObject(r.GetString(0)) { Schema = Schema, Table = r.GetString(6), Column = Column(r) }),
-            ObjectType.Index => Read($"""
-                SELECT i.name, i."unique", i.origin, t.name FROM ({Tables} AND type <> 'shadow') t JOIN pragma_index_list(t.name, 'main') i
-                WHERE i.name LIKE $pattern AND ($table IS NULL OR t.name = $table COLLATE NOCASE) ORDER BY t.name, i.name LIMIT $limit
-                """, r => new DbObject(r.GetString(0)) { Schema = Schema, Table = r.GetString(3), Index = Index(r) }),
+            ObjectType.Index => PerTable(
+                "SELECT i.name, i.\"unique\", i.origin, $name AS t FROM pragma_index_list($name, 'main') i WHERE i.name LIKE $pattern ORDER BY i.name",
+                r => new DbObject(r.GetString(0)) { Schema = Schema, Table = r.GetString(3), Index = Index(r) }),
             _ => [],
         };
         return objects.Count > request.Limit ? new SearchResult(objects.Take(request.Limit).ToList(), true) : new SearchResult(objects, false);
@@ -42,9 +42,35 @@ internal static class SqliteCatalog
             if (request.Detail != DetailLevel.Full) return found;
             return found.Select(o => o with
             {
-                Columns = Query(connection, $"SELECT {ColumnFields} FROM (SELECT $name AS name) t JOIN pragma_table_xinfo(t.name, 'main') c WHERE c.hidden <> 1 ORDER BY c.cid", Column, ("$name", o.Name)),
-                Indexes = Query(connection, "SELECT name, \"unique\", origin FROM pragma_index_list($name, 'main') ORDER BY name", Index, ("$name", o.Name)),
+                Columns = Safe(() => Query(connection, $"SELECT {ColumnFields} FROM (SELECT $name AS name) t JOIN pragma_table_xinfo(t.name, 'main') c WHERE c.hidden <> 1 ORDER BY c.cid", Column, ("$name", o.Name))),
+                Indexes = Safe(() => Query(connection, "SELECT name, \"unique\", origin FROM pragma_index_list($name, 'main') ORDER BY name", Index, ("$name", o.Name))),
             }).ToList();
+        }
+
+        // Reads one object at a time: a table of a missing module throws, so each is tried on its own and a failure is skipped.
+        List<DbObject> PerTable(string sql, Func<SqliteDataReader, DbObject> read)
+        {
+            var names = Query(connection, $"SELECT name FROM ({Tables} AND type <> 'shadow') WHERE ($table IS NULL OR name = $table COLLATE NOCASE) ORDER BY name",
+                r => r.GetString(0), ("$table", request.Table));
+            var result = new List<DbObject>();
+            foreach (var name in names)
+            {
+                result.AddRange(Safe(() => Query(connection, sql, read, ("$name", name), ("$pattern", request.Pattern))));
+                if (result.Count > request.Limit) break;
+            }
+            return result;
+        }
+
+        static List<T> Safe<T>(Func<List<T>> read)
+        {
+            try
+            {
+                return read();
+            }
+            catch (SqliteException)
+            {
+                return [];
+            }
         }
 
         List<DbObject> Read(string sql, Func<SqliteDataReader, DbObject> read) =>
@@ -60,42 +86,62 @@ internal static class SqliteCatalog
     {
         var relations = new List<DbRelation>();
         var names = new List<string>();
-        foreach (var schema in Query(connection, "SELECT name FROM pragma_database_list", r => r.GetString(0)))
+        var files = Query(connection, "SELECT name, file FROM pragma_database_list", r => (Name: r.GetString(0), File: r.IsDBNull(1) ? "" : r.GetString(1)));
+        // An ATTACH of the same file reaches the same data, so a rule for 'main' must reach it too (spike B7): let its tables take main's masks.
+        var mainFile = files.FirstOrDefault(f => f.Name == "main").File;
+        foreach (var schema in files.Select(f => f.Name))
         {
+            var sameAsMain = schema != "main" && mainFile.Length > 0 && files.First(f => f.Name == schema).File == mainFile;
             var quoted = $"\"{schema.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
             var found = Query(connection, $"SELECT name, type, sql FROM {quoted}.{(schema == "temp" ? "sqlite_temp_schema" : "sqlite_schema")}",
                 r => (Name: r.GetString(0), Type: r.GetString(1), Sql: r.IsDBNull(2) ? null : r.GetString(2)));
             var types = Query(connection, "SELECT name, type FROM pragma_table_list WHERE schema = $schema", r => (Name: r.GetString(0), Type: r.GetString(1)), ("$schema", schema))
                 .ToLookup(t => t.Name, t => t.Type);
-            var columns = Query(connection, "SELECT m.name, c.name, c.hidden FROM pragma_table_list m JOIN pragma_table_xinfo(m.name, m.schema) c WHERE m.schema = $schema AND m.type <> 'view' ORDER BY m.name, c.cid",
-                r => (Table: r.GetString(0), Name: r.GetString(1), Hidden: r.GetInt32(2)), ("$schema", schema)).ToLookup(c => c.Table);
             names.AddRange(found.Where(f => f.Type is "index" or "trigger").Select(f => f.Name));
             foreach (var (name, type, sql) in found.Where(f => f.Type is "table" or "view"))
             {
                 var shadow = types[name].Contains("shadow");
-                var own = type == "view" ? ViewColumns(schema, name) : columns[name].ToList();
+                // One table of a module that isn't loaded (vec0, SpatiaLite) must not break the read of all the others (spike C1), so
+                // each is read on its own: one that can't be read has no columns, and whatever names it is refused as unreadable.
+                var own = TableColumns(schema, name);
                 // There is no telling a generated column's expression apart from the rest, so any column in it counts.
                 relations.Add(new DbRelation(schema, name, own.Select(c => new DbColumn(c.Name, c.Hidden is 2 or 3 ? string.Join(' ', own.Where(o => o.Hidden is not (2 or 3)).Select(o => $"\"{o.Name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"")) : null, c.Hidden == 1)).ToList())
                 {
                     IsView = type == "view", Definition = sql, IsTemporary = schema == "temp", IsShadow = shadow,
-                    Bases = shadow ? [.. found.Where(f => types[f.Name].Contains("virtual") && name.StartsWith(f.Name + "_", StringComparison.OrdinalIgnoreCase)).Select(f => (schema, f.Name))] : [],
+                    Bases =
+                        sameAsMain ? [("main", name)] :
+                        // The hidden shadow tables of a virtual table, and an FTS5 table's own external content (content='people'), which
+                        // may be a table or a view: it takes the mask of whatever is behind it (spikes A5, B7).
+                        shadow ? [.. found.Where(f => types[f.Name].Contains("virtual") && name.StartsWith(f.Name + "_", StringComparison.OrdinalIgnoreCase)).Select(f => (schema, f.Name))] :
+                        types[name].Contains("virtual") && ContentTable(sql) is { } content ? [(schema, content)] : [],
                 });
             }
         }
         return new DbCatalog(relations, []) { OtherNames = names };
 
-        // A view of a table that is gone is an error, but only for who reads it.
-        List<(string Table, string Name, int Hidden)> ViewColumns(string schema, string view)
+        // A view of a table that is gone, or a virtual table of a module that isn't loaded, is an error only for who reads that one.
+        List<(string Table, string Name, int Hidden)> TableColumns(string schema, string table)
         {
             try
             {
-                return Query(connection, "SELECT name, hidden FROM pragma_table_xinfo($view, $schema) ORDER BY cid", r => (view, r.GetString(0), r.GetInt32(1)), ("$view", view), ("$schema", schema));
+                return Query(connection, "SELECT name, hidden FROM pragma_table_xinfo($table, $schema) ORDER BY cid", r => (table, r.GetString(0), r.GetInt32(1)), ("$table", table), ("$schema", schema));
             }
             catch (SqliteException)
             {
                 return [];
             }
         }
+    }
+
+    /// <summary>An FTS table's external-content table or view: content='people', "people", `people`, [people] or people. An empty one
+    /// (content='') is a contentless table that stores nothing, so it has no base.</summary>
+    private static string? ContentTable(string? sql)
+    {
+        if (sql is null) return null;
+        var match = Regex.Match(sql, """\bcontent\s*=\s*(?:'([^']*)'|"([^"]*)"|`([^`]*)`|\[([^\]]*)\]|(\w+))""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (!match.Success) return null;
+        var name = match.Groups.Cast<Group>().Skip(1).First(g => g.Success).Value;
+        return name.Length > 0 ? name : null;
     }
 
     /// <summary>The views' names, as SQL may write them.</summary>

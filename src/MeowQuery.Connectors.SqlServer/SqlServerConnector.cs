@@ -210,8 +210,18 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
                 do
                 {
                     // NextResultAsync skips the query's own rows: they are never returned.
-                    if (reader.FieldCount != 1 || reader.GetName(0) != PlanColumn) continue;
-                    while (await reader.ReadAsync(deadline.Token).ConfigureAwait(false)) plans.Add(reader.GetString(0));
+                    if (reader.FieldCount != 1 || reader.GetName(0) != PlanColumn || reader.GetFieldType(0) != typeof(string)) continue;
+                    // The SQL can name a result column like the plan's to smuggle its rows out, and an int column there gave an error
+                    // (spike B1). A real plan is a ShowPlan XML document, so take the result set only when every row is one.
+                    var rows = new List<string>();
+                    var genuine = true;
+                    while (await reader.ReadAsync(deadline.Token).ConfigureAwait(false))
+                    {
+                        var value = reader.GetString(0);
+                        genuine &= value.StartsWith("<ShowPlanXML", StringComparison.Ordinal);
+                        rows.Add(value);
+                    }
+                    if (genuine) plans.AddRange(rows);
                 }
                 while (await reader.NextResultAsync(deadline.Token).ConfigureAwait(false));
             }
@@ -288,10 +298,16 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
                 // Rows are left. NextResultAsync reads past them.
                 if (!mayStop) continue;
                 stopped = true;
+                // Reading stops here to not pull a big result set to its end; a statement that returns more than one (EXEC of a
+                // procedure) would lose the later ones with no sign, so say so (spike C3).
+                if (statement.Tokens.Any(t => t.Is("EXEC") || t.Is("EXECUTE")))
+                    formatter.AddMessage("MeowQuery: reading stopped at the row limit, so any further result sets of this statement were not read. Narrow the query or raise MaxRows to see them.");
                 break;
             }
             while (await reader.NextResultAsync(ct).ConfigureAwait(false));
             if (!hasRows) formatter.AddAffected(statement.Text, reader.RecordsAffected >= 0 ? reader.RecordsAffected : null);
+            // A write that also returns rows (INSERT … OUTPUT) added no count entry, but the audit still needs what it changed (spike D7).
+            else if (!stopped && reader.RecordsAffected >= 0) formatter.RecordAffected(reader.RecordsAffected);
         }
         finally
         {
