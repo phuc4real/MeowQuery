@@ -298,6 +298,10 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
                 // Rows are left. NextResultAsync reads past them.
                 if (!mayStop) continue;
                 stopped = true;
+                // Reading stops here to not pull a big result set to its end; a statement that returns more than one (EXEC of a
+                // procedure) would lose the later ones with no sign, so say so (spike C3).
+                if (statement.Tokens.Any(t => t.Is("EXEC") || t.Is("EXECUTE")))
+                    formatter.AddMessage("MeowQuery: reading stopped at the row limit, so any further result sets of this statement were not read. Narrow the query or raise MaxRows to see them.");
                 break;
             }
             while (await reader.NextResultAsync(ct).ConfigureAwait(false));

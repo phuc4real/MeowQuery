@@ -723,7 +723,7 @@ internal sealed class SqlReader
         return new MaskedResult([.. left.Columns.Zip(right.Columns, (l, r) => l with
         {
             // Two kinds of values under one mask: the last digits of a phone are fine, those of an ID aren't.
-            Mask = l.Mask is null || r.Mask is null ? l.Mask ?? r.Mask : l.Mask with { Column = "" } == r.Mask with { Column = "" } ? l.Mask : _db.Whole(l.Mask.Column),
+            Mask = l.Mask is null || r.Mask is null ? l.Mask ?? r.Mask : l.Mask.SameAs(r.Mask) ? l.Mask : _db.Whole(l.Mask.Column),
         })], false);
     }
 

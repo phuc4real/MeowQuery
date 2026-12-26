@@ -94,6 +94,19 @@ public sealed class SqlTests
     public void Sql_without_a_statement_or_an_end_is_refused(string sql) =>
         Assert.Equal(ErrorCodes.Validation, Assert.Throws<ToolException>(() => SqlScript.Parse(sql, SqlDialect.TSql, readOnly: false)).Code);
 
+    // A pragma that changes SQLite itself is refused for every tool, and its name can be a string (spike C7).
+    [Theory]
+    [InlineData("PRAGMA 'hard_heap_limit' = 1")]
+    [InlineData("PRAGMA \"hard_heap_limit\" = 1")]
+    [InlineData("PRAGMA hard_heap_limit = 1")]
+    [InlineData("PRAGMA soft_heap_limit = 1")]
+    public void A_process_pragma_is_refused_even_as_a_string(string sql)
+    {
+        var failure = Assert.Throws<ToolException>(() => SqlScript.Parse(sql, SqlDialect.Sqlite, readOnly: false));
+        Assert.Equal(ErrorCodes.Validation, failure.Code);
+        Assert.Contains("changes MeowQuery itself", failure.Message);
+    }
+
     /// <summary>Whatever comes in, the lexer ends, its tokens are in order, and a hidden write is not let through.</summary>
     [Fact]
     public void Random_sql_never_breaks_the_parser()

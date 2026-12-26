@@ -102,8 +102,10 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
             var transaction = false;
             foreach (var statement in request.Statements)
             {
-                // The statement before may have made a view, say.
-                if (done > 0 && !reads[done - 1]) request.Strict?.Renew(await _masked.ReadAsync(connection, request.Strict, deadline.Token).ConfigureAwait(false));
+                // The statement before may have made a view, say. Transaction control and SET change no catalog, and re-reading it
+                // between BEGIN and SET TRANSACTION ISOLATION LEVEL would make that fail with 25001 (spike C6).
+                if (done > 0 && !reads[done - 1] && !IsCatalogStable(request.Statements[done - 1]))
+                    request.Strict?.Renew(await _masked.ReadAsync(connection, request.Strict, deadline.Token).ConfigureAwait(false));
                 transaction |= statement.Tokens[0].Is("BEGIN") || statement.Tokens[0].Is("START");
                 // Stopping a statement ends its transaction, so one that writes, or that runs in the user's own, goes to its end.
                 var number = done;
@@ -444,6 +446,11 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
 
     /// <summary>The server ends the session after these.</summary>
     private static bool IsFatal(PostgresException e) => e.InvariantSeverity is "FATAL" or "PANIC";
+
+    /// <summary>Transaction control and SET leave the catalog as it was, so there is no need to read it again after them (spike C6).</summary>
+    private static bool IsCatalogStable(SqlStatement statement) =>
+        statement.Tokens.Count > 0 && (statement.Tokens[0].Is("BEGIN") || statement.Tokens[0].Is("START") || statement.Tokens[0].Is("SET")
+            || statement.Tokens[0].Is("SAVEPOINT") || statement.Tokens[0].Is("COMMIT") || statement.Tokens[0].Is("ROLLBACK") || statement.Tokens[0].Is("RELEASE"));
 
     private static string Describe(Exception e, string? sql = null)
     {

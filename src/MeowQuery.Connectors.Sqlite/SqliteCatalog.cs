@@ -23,14 +23,13 @@ internal static class SqliteCatalog
         {
             ObjectType.Schema => Read("SELECT $schema WHERE $schema LIKE $pattern", r => new DbObject(r.GetString(0))),
             ObjectType.Table or ObjectType.View => Relations(),
-            ObjectType.Column => Read($"""
-                SELECT {ColumnFields}, t.name FROM ({Tables} AND type <> 'shadow') t JOIN pragma_table_xinfo(t.name, 'main') c
-                WHERE c.hidden <> 1 AND c.name LIKE $pattern AND ($table IS NULL OR t.name = $table COLLATE NOCASE) ORDER BY t.name, c.cid LIMIT $limit
+            // Per table, so one of a module that isn't loaded, or a broken view, fails only itself and not the whole search (spike C5).
+            ObjectType.Column => PerTable($"""
+                SELECT {ColumnFields}, t.name FROM (SELECT $name AS name) t JOIN pragma_table_xinfo(t.name, 'main') c WHERE c.hidden <> 1 AND c.name LIKE $pattern ORDER BY c.cid
                 """, r => new DbObject(r.GetString(0)) { Schema = Schema, Table = r.GetString(6), Column = Column(r) }),
-            ObjectType.Index => Read($"""
-                SELECT i.name, i."unique", i.origin, t.name FROM ({Tables} AND type <> 'shadow') t JOIN pragma_index_list(t.name, 'main') i
-                WHERE i.name LIKE $pattern AND ($table IS NULL OR t.name = $table COLLATE NOCASE) ORDER BY t.name, i.name LIMIT $limit
-                """, r => new DbObject(r.GetString(0)) { Schema = Schema, Table = r.GetString(3), Index = Index(r) }),
+            ObjectType.Index => PerTable(
+                "SELECT i.name, i.\"unique\", i.origin, $name AS t FROM pragma_index_list($name, 'main') i WHERE i.name LIKE $pattern ORDER BY i.name",
+                r => new DbObject(r.GetString(0)) { Schema = Schema, Table = r.GetString(3), Index = Index(r) }),
             _ => [],
         };
         return objects.Count > request.Limit ? new SearchResult(objects.Take(request.Limit).ToList(), true) : new SearchResult(objects, false);
@@ -43,9 +42,35 @@ internal static class SqliteCatalog
             if (request.Detail != DetailLevel.Full) return found;
             return found.Select(o => o with
             {
-                Columns = Query(connection, $"SELECT {ColumnFields} FROM (SELECT $name AS name) t JOIN pragma_table_xinfo(t.name, 'main') c WHERE c.hidden <> 1 ORDER BY c.cid", Column, ("$name", o.Name)),
-                Indexes = Query(connection, "SELECT name, \"unique\", origin FROM pragma_index_list($name, 'main') ORDER BY name", Index, ("$name", o.Name)),
+                Columns = Safe(() => Query(connection, $"SELECT {ColumnFields} FROM (SELECT $name AS name) t JOIN pragma_table_xinfo(t.name, 'main') c WHERE c.hidden <> 1 ORDER BY c.cid", Column, ("$name", o.Name))),
+                Indexes = Safe(() => Query(connection, "SELECT name, \"unique\", origin FROM pragma_index_list($name, 'main') ORDER BY name", Index, ("$name", o.Name))),
             }).ToList();
+        }
+
+        // Reads one object at a time: a table of a missing module throws, so each is tried on its own and a failure is skipped.
+        List<DbObject> PerTable(string sql, Func<SqliteDataReader, DbObject> read)
+        {
+            var names = Query(connection, $"SELECT name FROM ({Tables} AND type <> 'shadow') WHERE ($table IS NULL OR name = $table COLLATE NOCASE) ORDER BY name",
+                r => r.GetString(0), ("$table", request.Table));
+            var result = new List<DbObject>();
+            foreach (var name in names)
+            {
+                result.AddRange(Safe(() => Query(connection, sql, read, ("$name", name), ("$pattern", request.Pattern))));
+                if (result.Count > request.Limit) break;
+            }
+            return result;
+        }
+
+        static List<T> Safe<T>(Func<List<T>> read)
+        {
+            try
+            {
+                return read();
+            }
+            catch (SqliteException)
+            {
+                return [];
+            }
         }
 
         List<DbObject> Read(string sql, Func<SqliteDataReader, DbObject> read) =>

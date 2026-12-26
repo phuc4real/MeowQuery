@@ -18,6 +18,11 @@ public sealed record ColumnMask(string Column, MaskingStrategy Strategy, int Kee
 
     private readonly byte[] _key = Encoding.UTF8.GetBytes(Salt);
 
+    /// <summary>The same masking, whatever column it is for: two columns of a UNION ALL share a mask when this holds, so the join of
+    /// their rows keeps it. The record's own equality can't be used: its hidden <see cref="_key"/> is a byte[], compared by reference.</summary>
+    public bool SameAs(ColumnMask other) =>
+        (Strategy, KeepFirst, KeepLast, Salt) == (other.Strategy, other.KeepFirst, other.KeepLast, other.Salt);
+
     /// <summary>A NULL stays NULL.</summary>
     /// <param name="type">The database's name for the column's type.</param>
     public string? Apply(object? value, string type) => value is null or DBNull ? null : Strategy switch
