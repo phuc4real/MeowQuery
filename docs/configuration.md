@@ -54,6 +54,8 @@ A password written out must be percent-encoded, one from `${VAR}` not.
 | PostgreSQL also | `SslMode` (`disable`, `require`, `verify-ca`, `verify-full`), `SslRootCert`, `SearchPath` |
 | SQLite | `Type` (`sqlite`) and `Path` only |
 
+With no `SslMode` set (or `sslmode` in a DSN), a **remote** PostgreSQL host requires TLS (`require`), while `localhost` or a Unix socket prefers it (`prefer`). Set `SslMode` to choose otherwise, and give `SslRootCert` to check the server's certificate (`verify-ca`).
+
 ### `ConnectionString`
 
 The driver's own connection string, together with `Type`.
@@ -87,3 +89,5 @@ dotnet tool update -g MeowQuery --version <version> --source <folder>
 `meowquery --version` shows what is installed.
 
 **Updating from 1.0 to 1.1:** a config with masking on and no `Mode` becomes strict, so a query such as `WHERE email = …` is refused. `"Mode": "best-effort"` brings the old behaviour back; read [what it lets through](masking.md#best-effort-mode) first.
+
+**Updating to 1.1.1:** a remote PostgreSQL source with no `SslMode` now requires TLS, where before it would accept a plaintext connection. If your server can't do TLS, set `SslMode` to `disable` (or `prefer`) explicitly. This release also hardens strict masking against the bypasses found in the v1.1.0 security audit; no config change is needed for it.
