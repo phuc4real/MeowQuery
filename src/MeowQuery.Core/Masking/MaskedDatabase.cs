@@ -15,14 +15,15 @@ public sealed class MaskedDatabase
     /// name, or runs SQL kept in a string.</summary>
     private static readonly HashSet<string> TSqlBlocked = Words(
         "dm_db_stats_histogram show_statistics fn_dblog fn_dump_dblog dm_exec_sql_text dm_exec_input_buffer dm_exec_cached_plans dm_exec_query_plan dm_exec_text_query_plan " +
-        "dm_exec_query_statistics_xml query_store_query_text query_store_plan syscacheobjects fn_get_sql fn_xe_file_target_read_file dm_xe_session_targets " +
-        "openquery openrowset opendatasource openxml sp_executesql sp_execute sp_prepare sp_prepexec sp_cursoropen sp_cursorprepexec sp_execute_external_script sp_describe_first_result_set " +
-        "sp_msforeachtable sp_msforeachdb xp_cmdshell sp_rename sp_send_dbmail sp_add_jobstep");
+        "dm_exec_query_statistics_xml dm_exec_query_plan_stats query_store_query_text query_store_plan syscacheobjects fn_get_sql fn_xe_file_target_read_file dm_xe_session_targets " +
+        "fn_trace_gettable fn_get_audit_file dm_fts_index_keywords dm_fts_index_keywords_by_document dm_fts_index_keywords_by_property column_store_segments column_store_dictionaries " +
+        "openquery openrowset opendatasource openxml sp_executesql sp_execute sp_sqlexec sp_prepare sp_prepexec sp_prepexecrpc sp_cursoropen sp_cursorprepare sp_cursorexecute sp_cursorprepexec " +
+        "sp_execute_external_script sp_describe_first_result_set sp_msforeachtable sp_msforeachdb xp_cmdshell sp_rename sp_send_dbmail sp_add_jobstep");
 
     private static readonly HashSet<string> PostgresBlocked = Words(
-        "pg_stats pg_statistic pg_stats_ext pg_stats_ext_exprs pg_statistic_ext_data pg_stat_activity pg_stat_get_activity pg_stat_statements query_to_xml query_to_xmlschema query_to_xml_and_xmlschema " +
-        "table_to_xml table_to_xml_and_xmlschema schema_to_xml schema_to_xml_and_xmlschema database_to_xml database_to_xml_and_xmlschema cursor_to_xml ts_stat ts_rewrite " +
-        "get_raw_page heap_page_items heap_page_item_attrs bt_page_items gin_leafpage_items gist_page_items brin_page_items pg_read_file pg_read_binary_file lo_get loread pg_largeobject " +
+        "pg_stats pg_statistic pg_stats_ext pg_stats_ext_exprs pg_statistic_ext_data pg_stat_activity pg_stat_get_activity pg_stat_get_backend_activity pg_stat_statements query_to_xml query_to_xmlschema query_to_xml_and_xmlschema " +
+        "table_to_xml table_to_xml_and_xmlschema schema_to_xml schema_to_xml_and_xmlschema database_to_xml database_to_xml_and_xmlschema cursor_to_xml ts_stat ts_rewrite crosstab crosstab2 crosstab3 crosstab4 connectby xpath_table " +
+        "get_raw_page heap_page_items heap_page_item_attrs bt_page_items gin_leafpage_items gist_page_items brin_page_items pg_get_wal_block_info pg_read_file pg_read_binary_file lo_get loread pg_largeobject " +
         "pg_logical_slot_get_changes pg_logical_slot_peek_changes pg_logical_slot_get_binary_changes pg_logical_slot_peek_binary_changes pg_mcv_list_items pg_toast");
 
     private static readonly HashSet<string> SqliteBlocked = Words("sqlite_stat3 sqlite_stat4 sqlite_dbpage fts3tokenize fts4aux fts5vocab");
@@ -173,7 +174,13 @@ public sealed class MaskedDatabase
         var text = new StringBuilder(name.Length);
         foreach (var c in name)
             if (CharUnicodeInfo.GetUnicodeCategory(c) is not (UnicodeCategory.NonSpacingMark or UnicodeCategory.Format or UnicodeCategory.Control))
-                text.Append(c switch { 'đ' or 'Đ' => 'd', 'ø' or 'Ø' => 'o', 'ł' or 'Ł' => 'l', 'ı' => 'i', _ => char.ToLowerInvariant(c) });
+                // Some collations expand a letter to two, so paßport_number is the column passport_number. These are the common ones.
+                text.Append(c switch
+                {
+                    'đ' or 'Đ' => "d", 'ø' or 'Ø' => "o", 'ł' or 'Ł' => "l", 'ı' => "i",
+                    'ß' or 'ẞ' => "ss", 'æ' or 'Æ' => "ae", 'œ' or 'Œ' => "oe", 'þ' or 'Þ' => "th",
+                    _ => char.ToLowerInvariant(c).ToString(),
+                });
         return text.ToString();
     }
 

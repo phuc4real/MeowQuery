@@ -44,6 +44,12 @@ internal sealed class SqlReader
 
     /// <summary>What an ORDER BY item may add to a position.</summary>
     private static readonly HashSet<string> Directions = Words("ASC DESC NULLS FIRST LAST");
+
+    /// <summary>Words a position may follow: a grouping construct, or the start of its item.</summary>
+    private static readonly HashSet<string> BeforePosition = Words("ROLLUP CUBE SETS DISTINCT ALL");
+
+    /// <summary>Words a position may be followed by, besides the item's end: an ordering modifier.</summary>
+    private static readonly HashSet<string> AfterPosition = Words("ASC DESC NULLS FIRST LAST COLLATE USING");
     private static readonly HashSet<string> SystemColumns = Words("CTID XMIN XMAX CMIN CMAX TABLEOID");
     private static readonly HashSet<string> Harmless = Words(
         "DROP TRUNCATE GRANT REVOKE DENY ANALYZE VACUUM REINDEX SHOW PRAGMA LOCK COMMIT ROLLBACK SAVE SAVEPOINT RELEASE START END ABORT RESET USE COMMENT CLUSTER REFRESH CHECKPOINT ATTACH DETACH");
@@ -585,7 +591,12 @@ internal sealed class SqlReader
         if (into && result.Masked) throw Copy();
         if (into) result = MaskedResult.None;
         if (distinct && result.Masked) Refuse("DISTINCT compares the values of its columns, so it can't be used with a masked one. Leave it out, or use GROUP BY with other columns.");
-        if (on >= 0) Scan(on + 1, CloseOf(on), scope, "DISTINCT ON");
+        if (on >= 0)
+        {
+            var close = CloseOf(on);
+            Scan(on + 1, close, scope, "DISTINCT ON");
+            if (result.Masked) Positions(result, on + 1, close, "DISTINCT ON");
+        }
         // SQLite knows the aliases of the list in every clause, ON too.
         var named = new Scope(scope) { Outputs = result };
         foreach (var (start, end) in joins) Scan(start, end, Dialect.IsSqlite ? named : scope, "JOIN");
@@ -646,22 +657,54 @@ internal sealed class SqlReader
         }
     }
 
-    /// <summary>ORDER BY 2 is a use of the second column.</summary>
+    /// <summary>A position: ORDER BY 2, GROUP BY ROLLUP(1), DISTINCT ON (2). It is a use of that output column, as if it were named.
+    /// A number inside a function's arguments, or part of a larger expression, is not one.</summary>
     private void Ordinals(MaskedResult result, string where)
     {
+        if (!result.Masked) return;
         var end = End(_at, comma: false);
-        for (var i = _at; i < end;)
+        Positions(result, _at, end, where);
+    }
+
+    private void Positions(MaskedResult result, int from, int to, string where)
+    {
+        // A '(' after a name opens a function call, whose arguments are not positions; any other opens a group whose numbers are.
+        var inFunction = new Stack<bool>();
+        for (var i = from; i < to; i++)
         {
-            var part = Math.Min(End(i, comma: true), end);
-            if (part == i) return;
-            var item = _tokens[i..part].Where(t => !Match(t, Directions)).ToList();
-            i = part + 1;
-            // SQLite takes (2) and +2 for a position too.
-            if (!result.Masked || !item.Any(t => t.Kind == SqlTokenKind.Number) || item.Any(t => t.Kind is not (SqlTokenKind.Number or SqlTokenKind.Symbol))) continue;
-            if (item.Count > 1 || result.Open || !int.TryParse(item[0].Text, NumberStyles.None, CultureInfo.InvariantCulture, out var n)) Refuse($"{where} by a position isn't followed here. Name the column.");
-            else if (n > 0 && n <= result.Columns.Count && result.Columns[n - 1].Mask is not null) Used(result.Columns[n - 1].Name, where);
+            var token = _tokens[i];
+            if (token.IsSymbol('('))
+            {
+                var call = i > from && _tokens[i - 1].Kind is SqlTokenKind.Word or SqlTokenKind.QuotedName && !Match(_tokens[i - 1], BeforePosition);
+                inFunction.Push(call || (inFunction.Count > 0 && inFunction.Peek()));
+            }
+            else if (token.IsSymbol(')'))
+            {
+                if (inFunction.Count > 0) inFunction.Pop();
+            }
+            else if (token.Kind == SqlTokenKind.Number && !(inFunction.Count > 0 && inFunction.Peek())
+                && Structural(Before(from, i), BeforePosition, '(')
+                && Structural(i + 1 < to ? _tokens[i + 1] : default, AfterPosition, ')'))
+            {
+                if (result.Open || !int.TryParse(token.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1 || n > result.Columns.Count)
+                    Refuse($"{where} by a position isn't followed here. Name the column.");
+                else if (result.Columns[n - 1].Mask is not null) Used(result.Columns[n - 1].Name, where);
+            }
         }
     }
+
+    /// <summary>The token before a position, seeing past a leading unary '+' that SQLite still reads as a position (ORDER BY +2).</summary>
+    private SqlToken Before(int from, int i)
+    {
+        if (i <= from) return default;
+        var prev = _tokens[i - 1];
+        if (Dialect.IsSqlite && prev.IsSymbol('+')) return i - 1 > from ? _tokens[i - 2] : default;
+        return prev;
+    }
+
+    /// <summary>A token that frames a position: the item's edge, a comma, the matching bracket, or a grouping or ordering word.</summary>
+    private static bool Structural(SqlToken token, HashSet<string> words, char bracket) =>
+        token.Kind == SqlTokenKind.None || token.IsSymbol(',') || token.IsSymbol(bracket) || Match(token, words);
 
     private MaskedResult Combine(MaskedResult left, MaskedResult right, bool all, string word)
     {
@@ -896,12 +939,24 @@ internal sealed class SqlReader
                 alias = NameText(_tokens[to - 1]);
                 to -= 2;
             }
-            else if (alias is null && to - from > 1 && IsImplicitAlias(_tokens[to - 2], _tokens[to - 1])) alias = NameText(_tokens[--to]);
+            else if (alias is null && to - from > 1 && IsImplicitAlias(_tokens[to - 2], _tokens[to - 1]) && !ClosesOperator(to - 2)) alias = NameText(_tokens[--to]);
             _at = from;
             var name = Chain();
             if (name.Count > 0 && _at == to) columns.Add(new MaskedColumn(alias ?? name[^1], Find(name, scope)));
             else columns.Add(new MaskedColumn(alias ?? "", Scan(from, to, scope, "an expression") ? _db.Whole(alias ?? "") : null));
         }
+    }
+
+    /// <summary>PostgreSQL's <c>a OPERATOR(schema.op) b</c>: the <c>)</c> closes the operator's name, so <c>b</c> is an operand, not an
+    /// alias. Taken for an alias, the operand's masked column would be read as if it weren't there.</summary>
+    private bool ClosesOperator(int close)
+    {
+        if (!Dialect.IsPostgres || !_tokens[close].IsSymbol(')')) return false;
+        var depth = 0;
+        for (var i = close; i >= 0; i--)
+            if (_tokens[i].IsSymbol(')')) depth++;
+            else if (_tokens[i].IsSymbol('(') && --depth == 0) return i > 0 && _tokens[i - 1].Is("OPERATOR");
+        return false;
     }
 
     private bool IsImplicitAlias(SqlToken before, SqlToken last)
@@ -977,6 +1032,12 @@ internal sealed class SqlReader
             {
                 if (name.Count == 1 && IsCount(_tokens[start]) && Counted(scope)) continue;
                 Call(name, start, scope);
+                continue;
+            }
+            // SQLite's "x IN t" tests x against a whole table or CTE, so a masked column in it is compared.
+            if (Dialect.IsSqlite && previous.Is("IN") && (_db.IsMasked(name[^1]) || (name.Count == 1 && scope.Cte(name[0]) is { Masked: true })))
+            {
+                Used(name[^1], where);
                 continue;
             }
             if (Find(name, scope) is null) continue;
@@ -1055,8 +1116,13 @@ internal sealed class SqlReader
             }
             else if (sources.Count > 0)
             {
-                // PostgreSQL takes people.f for f(people).
-                if (Dialect.IsPostgres && sources.Any(s => s.Masked) && !SystemColumns.Contains(column.ToUpperInvariant())) return _db.Whole(column);
+                // PostgreSQL takes people.f for f(people): on a masked row the result is masked; on a clean row a masked routine
+                // still reads masked data elsewhere, so it can't be followed, like a direct call.
+                if (Dialect.IsPostgres && !SystemColumns.Contains(column.ToUpperInvariant()))
+                {
+                    if (sources.Any(s => s.Masked)) return _db.Whole(column);
+                    if (_db.IsMaskedRoutine(column)) Refuse($"The function '{column}' uses masked data, or runs SQL that it puts together, so strict masking can't tell what it returns.");
+                }
                 break;
             }
         }

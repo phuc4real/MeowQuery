@@ -21,7 +21,14 @@ public sealed class ResultMasks
         // One more than the SQL has (a trigger's), or another shape than expected: what it shows isn't known.
         if (result is null || (!result.Open && result.Columns.Count != names.Count)) return [.. names.Select(whole)];
         if (!result.Open) return [.. result.Columns.Select(c => c.Mask)];
-        return [.. names.Select(n => result.Columns.FirstOrDefault(c => c.Mask is not null && MaskedDatabase.Fold(c.Name) == MaskedDatabase.Fold(n))?.Mask)];
+        return [.. names.Select(n =>
+        {
+            var fold = MaskedDatabase.Fold(n);
+            if (result.Columns.FirstOrDefault(c => c.Mask is not null && MaskedDatabase.Fold(c.Name) == fold)?.Mask is { } mask) return mask;
+            // A result column we didn't account for, such as a duplicate the engine renamed to "mail:1" after USING, is masked when
+            // the result has masked columns: it may be one of them under a new name.
+            return result.Masked && !result.Columns.Any(c => MaskedDatabase.Fold(c.Name) == fold) ? whole(n) : null;
+        })];
     }
 }
 
@@ -53,7 +60,9 @@ public sealed partial class StrictMasking(MaskingEngine engine, string source, S
     public string Redact(string text)
     {
         if (_database is not { HasMasks: true } database || !statements.Any(database.Touched)) return text;
-        text = Email().Replace(text, m => InSql(m.Value) ? m.Value : Redactor);
+        // A value is redacted even when it stands in the call's own SQL: otherwise a guess written in a comment, confirmed by
+        // whether the error quotes it back, is an oracle for a masked value.
+        text = Email().Replace(text, _ => Redactor);
         foreach (var quote in new[] { '\'', '"' })
         {
             // With a quote inside a value it isn't clear where the value ends.
@@ -63,9 +72,7 @@ public sealed partial class StrictMasking(MaskingEngine engine, string source, S
         text = Quoted().Replace(text, m => IsKnown(m.Value[1..^1]) ? m.Value : $"{m.Value[0]}{Redactor}{m.Value[^1]}");
         return KeyValue().Replace(text, m => IsKnown(m.Groups[2].Value) ? m.Value : $"{m.Groups[1].Value}({Redactor})");
 
-        bool InSql(string value) => value.Length > 0 && statements.Any(s => s.Text.Contains(value, StringComparison.OrdinalIgnoreCase));
-
-        bool IsKnown(string value) => value.Trim() is "" or Redactor || InSql(value) || value.Split('.').All(p => database.IsName(p.Trim('[', ']', '"')));
+        bool IsKnown(string value) => value.Trim() is "" or Redactor || value.Split('.').All(p => database.IsName(p.Trim('[', ']', '"')));
     }
 
     private const string Redactor = "***";

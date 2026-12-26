@@ -134,6 +134,10 @@ public sealed class StrictMaskingTests
     [InlineData("Địa_Chỉ", "dia_chi")]
     [InlineData("e\u200bmail", "email")]
     [InlineData("\ud83d", "\ud83d")]
+    // A collation may expand a letter to two: paßport_number is the column passport_number.
+    [InlineData("paßport_number", "passport_number")]
+    [InlineData("Œuvre", "oeuvre")]
+    [InlineData("æon", "aeon")]
     public void Names_are_compared_loosely(string name, string plain) => Assert.Equal(plain, MaskedDatabase.Fold(name));
 
     [Fact]
@@ -147,7 +151,8 @@ public sealed class StrictMaskingTests
         {
             ("converting the nvarchar value 'John' to int", "converting the nvarchar value '***' to int"),
             ("converting the nvarchar value 'O'Brien' to int", "converting the nvarchar value '***' to int"),
-            ("Invalid column name 'n'. Object 's.people', value 'abc'.", "Invalid column name 'n'. Object 's.people', value 'abc'."),
+            // A value is redacted even when it stands in the SQL, so it can't be used as an oracle; a catalog name is kept.
+            ("Invalid column name 'n'. Object 's.people', value 'abc'.", "Invalid column name 'n'. Object 's.people', value '***'."),
             ("The duplicate key value is (john (jr), 5).", "The duplicate key value is (***)."),
             ("invalid input: \"John\"", "invalid input: \"***\""),
             ("mail to john.doe@acme.test failed", "mail to *** failed"),
