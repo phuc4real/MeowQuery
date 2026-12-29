@@ -190,7 +190,7 @@ public sealed class ConfigTests : IDisposable
     [InlineData("""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}],"Masking":{"Rules":[{"Match":"typo.b.c.d","Strategy":"full"}]}}""", "a source that does not exist")]
     [InlineData("""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}],"Masking":{"Presets":["gdpr"]}}""", "not a known preset")]
     [InlineData("""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}],"Masking":{"Mode":"loose"}}""", "Masking.Mode: 'loose'")]
-    [InlineData("""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}],"Audit":{"SqlText":"redact-literals"}}""", "Audit.SqlText")]
+    [InlineData("""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}],"Audit":{"SqlText":"redacted"}}""", "Audit.SqlText")]
     [InlineData("""{"Sources":[{"Id":"a","Dsn":"postgres://u@h"}""", "cannot read the config file")]
     public void Config_errors_name_the_setting(string json, string expected) => HasError(Load(json), expected);
 

@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using MeowQuery.Core.Configuration;
+using MeowQuery.Core.Sql;
 using MeowQuery.Core.Tools;
 
 namespace MeowQuery.Core.Auditing;
@@ -99,7 +100,7 @@ public sealed class AuditLogger
         if (call.Tool is null) json.WriteNull("readOnly"); else json.WriteBoolean("readOnly", call.Tool.ReadOnly);
         if (call.Analyze is { } analyze) json.WriteBoolean("analyze", analyze); else json.WriteNull("analyze");
         json.WriteString("statementHash", call.Sql is null ? null : "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(call.Sql))));
-        json.WriteString("sqlText", call.Sql is null || _config.SqlText == AuditSqlText.HashOnly ? null : _redactor.Redact(call.Sql));
+        json.WriteString("sqlText", SqlText(call) is { } text ? _redactor.Redact(text) : null);
         json.WriteString("outcome", call.ErrorCode switch
         {
             null => "success",
@@ -119,6 +120,14 @@ public sealed class AuditLogger
             if (value is { } v) json.WriteNumber(name, v); else json.WriteNull(name);
         }
     });
+
+    /// <summary>Null when the values in it can't be told from the rest, as in SQL with an open quote. The hash is there in any case.</summary>
+    private string? SqlText(AuditedCall call) => call.Sql is null ? null : _config.SqlText switch
+    {
+        AuditSqlText.Full => call.Sql,
+        AuditSqlText.RedactLiterals when call.Tool is not null => SqlRedaction.WithoutLiterals(call.Sql, SqlDialect.For(call.Tool.Source.Engine)),
+        _ => null,
+    };
 
     /// <summary>Writes what is queued and stops. What a slow disk hasn't taken by the limit is lost.</summary>
     public async Task CompleteAsync(TimeSpan limit)

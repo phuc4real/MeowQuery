@@ -12,7 +12,7 @@ public enum ToolNameSuffix { Auto, Always, Never }
 
 public enum MaskingStrategy { Full, Partial, Email, Hash, Null, RedactType }
 
-public enum AuditSqlText { Full, HashOnly }
+public enum AuditSqlText { RedactLiterals, Full, HashOnly }
 
 public enum AuditRolling { Day, None }
 

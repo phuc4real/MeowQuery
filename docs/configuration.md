@@ -29,7 +29,7 @@ In this order:
 | `Audit.RollingInterval` | `Day` | Or `None` |
 | `Audit.MaxFileSizeMB` | 100 | A new file at this size |
 | `Audit.RetainedFileCount` | 30 | Older files are deleted |
-| `Audit.SqlText` | `full` | Or `hash-only` |
+| `Audit.SqlText` | `redact-literals` | The SQL without its values. Or `full`, `hash-only` |
 
 ## Sources
 

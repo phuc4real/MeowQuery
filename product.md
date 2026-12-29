@@ -579,7 +579,7 @@ Rules for `analyze = true`:
     "RollingInterval": "Day",
     "MaxFileSizeMB": 100,
     "RetainedFileCount": 30,
-    "SqlText": "full"
+    "SqlText": "redact-literals"
   }
 }
 ```
@@ -805,7 +805,7 @@ Precedence: rules, then `pii`, then `pii-vi`. Database classification (FR-10.6, 
   "readOnly": false,
   "analyze": null,
   "statementHash": "sha256:…",
-  "sqlText": "SELECT Id, Email FROM dbo.Customers WHERE Id = 42",
+  "sqlText": "SELECT Id, Email FROM dbo.Customers WHERE Id = ?",
   "outcome": "success",
   "rowsReturned": 1,
   "rowsAffected": null,
@@ -824,8 +824,9 @@ Precedence: rules, then `pii`, then `pii-vi`. Database classification (FR-10.6, 
 - `clientInfo` comes from MCP `initialize`. Behind a gateway it is the gateway's client, not the end client. Under MeowHub it is always `MeowHub <version>` **[Fact]**.
 - `endClient` is the client behind the gateway, from the request's `_meta` key `meowhub/client` (FR-12.1), cut at 100 characters; `null` when absent. It is what that client says of itself: for the log only, never for access.
 - `SqlText` modes:
-  - v1.0: `full` (default) or `hash-only`.
-  - Later: `redact-literals` (FR-11.4). Until then the SQL is recorded as sent, and a value that the agent writes in it is too.
+  - `redact-literals` (default since 1.2.0; before, `full` was): strings become `'?'`, numbers `?`, comments are left out. Text in double quotes is a name to the lexer and stays. SQL that can't be read is stored as its hash only.
+  - `full`: as it was sent, and a value that the agent writes in it is too.
+  - `hash-only`.
 
 **FR-11.3 Sink and delivery (v1.0).**
 - **JSONL file sink only.** There is no SQLite or database sink **[Decision D-13]**.
@@ -837,7 +838,6 @@ Precedence: rules, then `pii`, then `pii-vi`. Database classification (FR-10.6, 
 - Audit is never written to stdout.
 
 **FR-11.4 Later (D-27).** (`blocked:MASKING_VIOLATION` is in v1.1.)
-- `redact-literals` SQL mode.
 - `FailurePolicy: fail-closed`, which rejects tool calls while the sink is failing.
 - New event: `classification_unavailable`.
 - Custom-tool `parameters`, redacted by default.

@@ -118,6 +118,20 @@ public sealed class AuditTests(ITestOutputHelper output) : IDisposable
     }
 
     [Fact]
+    public async Task Values_in_the_sql_are_left_out()
+    {
+        const string sql = "SELECT id FROM [Khách 1] -- for 079204001234\nWHERE cccd = N'079204001234' AND phone = 0912345678";
+        var logger = Logger(AuditSqlText.RedactLiterals);
+        logger.ToolCall(Call(sql, tool: Tool()));
+        logger.ToolCall(Call("SELECT 'an open quote", code: ErrorCodes.Validation, tool: Tool()));
+        logger.ToolCall(Call("SELECT 'no such tool'", code: ErrorCodes.Validation));
+        var events = await EventsAsync(logger);
+        Assert.Equal(["SELECT id FROM [Khách 1] WHERE cccd = N'?' AND phone = ?", null, null], events.Select(e => e.GetProperty("sqlText").GetString()));
+        Assert.Equal("sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(sql))), events[0].GetProperty("statementHash").GetString());
+        Assert.All(events, e => Assert.StartsWith("sha256:", e.GetProperty("statementHash").GetString()));
+    }
+
+    [Fact]
     public async Task Every_outcome_is_one_line()
     {
         var logger = Logger(AuditSqlText.HashOnly);

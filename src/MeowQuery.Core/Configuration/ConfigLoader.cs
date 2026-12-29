@@ -208,7 +208,7 @@ public static class ConfigLoader
             r.Enum("RollingInterval", Rolling) ?? AuditRolling.Day,
             r.Int("MaxFileSizeMB", 1, 10_240) ?? 100,
             r.Int("RetainedFileCount", 1, 10_000) ?? 30,
-            r.Enum("SqlText", SqlTexts) ?? AuditSqlText.Full);
+            r.Enum("SqlText", SqlTexts) ?? AuditSqlText.RedactLiterals);
         r.RejectUnknown();
         return audit;
     }
@@ -231,5 +231,8 @@ public static class ConfigLoader
 
     private static readonly Dictionary<string, AuditRolling> Rolling = new() { ["Day"] = AuditRolling.Day, ["None"] = AuditRolling.None };
 
-    private static readonly Dictionary<string, AuditSqlText> SqlTexts = new() { ["full"] = AuditSqlText.Full, ["hash-only"] = AuditSqlText.HashOnly };
+    private static readonly Dictionary<string, AuditSqlText> SqlTexts = new()
+    {
+        ["redact-literals"] = AuditSqlText.RedactLiterals, ["full"] = AuditSqlText.Full, ["hash-only"] = AuditSqlText.HashOnly,
+    };
 }

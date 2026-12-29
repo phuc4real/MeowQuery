@@ -39,7 +39,7 @@ On by default. One JSON line for each tool call, refused and failed ones include
 
 It never has the results, nor search arguments.
 
-**The SQL is stored as it was sent**, with any personal data in its literals. `"SqlText": "hash-only"` stores only its hash.
+**The SQL is stored without its values:** `WHERE phone = '0912345678'` becomes `WHERE phone = '?'`, numbers become `?`, and comments are left out. Text in double quotes stays, since it is a name to most databases. SQL that can't be read, such as one with an open quote, is stored as its hash only. `"SqlText"` changes this: `full` stores the SQL as it was sent, with any personal data in it, and `hash-only` only its hash.
 
 The files are in `%LOCALAPPDATA%\MeowQuery\audit` (`~/.local/share/meowquery/audit` on Linux), named by UTC day. Two MeowQuery processes write to a file each. The [settings](configuration.md#settings) change the folder, the size and how many are kept.
 
