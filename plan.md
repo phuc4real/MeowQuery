@@ -363,7 +363,7 @@ A code review and security audit of v1.1.0 (`5be7a36`, 2026-12-25) found that st
 - **Deferred, re-verified as not leaks** (2026-12-26): D3 (lock files break restore in this `.slnx`/CPM/SDK combo — SDK work); D6 (`COUNT(email) AS email` over-masks a harmless aggregate; a tri-state sentinel is risky); D10 (split `SqlReader.cs`, a refactor, no behaviour change); D11 (a view stays masked until the next DDL after a `GRANT VIEW DEFINITION` — the safe direction).
 - **Commits on `v1.1.1`:** `9ba9e19` A, `955366b` B, `e247d08` C, `a12e8b0` D, `6e4edaa` D12. The groups were interwoven in the code, so the split needed line-level staging; checked by `git diff` against the pre-split tree being empty.
 - **Tests:** Core 1,673, integration green on SQL Server 2022 + PostgreSQL 13/17 + SQLite, protocol 42. New theories encode every audit bypass and the legitimate SQL near it; a SQL Server integration test holds uncommitted DDL on a second connection for D12.
-- [ ] **Release:** `<Version>` bumped to 1.1.1, docs updated; then merge to `main`, tag `v1.1.1`, CI green, GitHub release with the tool package. `backlog.md` stays untracked.
+- [x] **No release of its own:** merged to `main` and tagged `v1.1.1` (2026-12-26), then released as part of 1.2.0 (2026-12-29). `backlog.md` stays untracked.
 - **To know when updating:** remote PostgreSQL with no `SslMode` now requires TLS; set it to `disable` or `prefer` if the server can't do TLS.
 
 ## 1.2.0: what the agent and the audit log see
