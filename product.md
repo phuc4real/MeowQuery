@@ -8,7 +8,7 @@
 | Databases | SQL Server, PostgreSQL, SQLite |
 | Transport | stdio (local only) |
 | License | MIT |
-| Status | **v1.1 released** (1.1.1), 1.2.0 ready |
+| Status | **v1.2 released** (1.2.0) |
 | Date | 2026-12-21, last changed 2026-12-29 |
 
 **Revision history**
@@ -1093,7 +1093,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 |---|---|
 | **v1.0 Personal** | §5.1: M1–M3 released as 1.0.0, M4 and M5 as 1.0.2. **Done** |
 | **v1.1 Governance** | §5.2: strict masking, error redaction, `GO` separator, Entra ID. **Released** (1.1.0, 2026-12-24); strict masking hardened after a security audit in **1.1.1** (2026-12-26) |
-| **1.2.0** | Preset `pii-vi`, `masked` in results, `redact-literals`, a warning of `--validate` about logins that may write (D-29) |
+| **1.2.0** | Preset `pii-vi`, `masked` in results, `redact-literals`, a warning of `--validate` about logins that may write (D-29). **Released** (2026-12-29) |
 | **Later (on demand)** | Custom tools, DB classification, audit extensions, `health_check`, SSH tunnel, hot reload, OpenTelemetry, Docker image, NTLM on Linux/macOS, HTTP transport + auth, more engines |
 
 ---

@@ -3,7 +3,7 @@
 > Builds v1.0 of `product.md` (PRD v1.0.12): §5.1 milestones M1–M5, the v1.0 parts of FR-1, FR-2, FR-4 to FR-12, §7, §8, §10, and the release acceptance in §11.2.
 > Done when: M1–M3 are done and §11.2 is ticked (v1.0 release). M4 follows when its gate opens. M5 is optional.
 > Starts from: an empty repo (only `product.md` and this file). The owner works part-time, about 10–15 h a week, next to MeowHub (D-21). Estimate for M1–M3: about 10–12 weeks (A-8).
-> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). M4 built and used on a company server, version 1.0.1, also through MeowHub: **M4 done** (2026-12-23). **M5 done, v1.0.2 released** (2026-12-23). **v1.0.3 released** (2026-12-23), see the end of M5. **v1.1.0 released** (2026-12-24), see the end of this file.
+> Status: drafted 2026-12-21. Rescoped the same day with the owner (PRD v1.0.3: D-21 to D-24). Decisions D1–D10 are defaults; the owner can overturn them. M1.0 done (2026-12-21). Updated 2026-12-22 for PRD v1.0.5 (S2 escape check, MeowHub `fac3957`, SQL Server first: D-25). M1 and M2 done, M3.1 and M3.2 done (2026-12-23). M3.3: README and MeowHub exit check done; §11.2 ticked, **v1.0.0 released** (2026-12-23). M4 built and used on a company server, version 1.0.1, also through MeowHub: **M4 done** (2026-12-23). **M5 done, v1.0.2 released** (2026-12-23). **v1.0.3 released** (2026-12-23), see the end of M5. **v1.1.0 released** (2026-12-24), **v1.2.0 released** (2026-12-29), see the end of this file.
 
 ## Facts this plan rests on (checked 2026-12-21 on this machine)
 
@@ -379,7 +379,7 @@ From a look at another MCP server (PeterGuard), whose ideas were compared with M
 - **Tests** on Windows: Core 1,688, integration 353 (8 more only by hand), protocol 42. In the full run the SQL Server host test and the start-up test timed out while the machine was short of memory, and passed when run on their own. No package with a known vulnerability, all licenses allowed.
 - **Start-up**, 15 runs each in turn on the same busy machine: 1.1.1 median 1,079 ms, now 971 ms.
 - **Not tested:** 1.2.0 through MeowHub.
-- [ ] **Release:** push `main`, CI green, tag `v1.2.0`, GitHub release with the tool package.
+- [x] **Release** (2026-12-29): tag `v1.2.0` on `914b8a7`, CI green, GitHub release with the tool package.
 
 ## Requirement map
 
