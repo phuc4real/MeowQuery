@@ -53,6 +53,9 @@ public sealed class MaskingEngine
 
     public bool Strict { get; }
 
+    /// <summary>Whether anything of the source can be masked.</summary>
+    public bool Covers(string source) => _pii || _piiVi || _rules.Any(r => r.Pattern.IsOf(source));
+
     /// <summary>What strict mode needs to know of a source, worked out from its catalog.</summary>
     public MaskedDatabase Database(string source, Sql.SqlDialect dialect, DbCatalog catalog) => new(this, source, dialect, catalog);
 
@@ -117,6 +120,8 @@ public sealed class MaskingEngine
         public int ExactParts => _texts.Count(t => !t.Contains('*'));
 
         public int Letters => _texts.Sum(t => t.Count(c => c != '*'));
+
+        public bool IsOf(string source) => _parts[0].IsMatch(source);
 
         public bool AnyTable => _texts[1] == "*" && _texts[2] == "*";
 

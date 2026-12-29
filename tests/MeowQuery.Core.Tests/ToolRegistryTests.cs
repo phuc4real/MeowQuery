@@ -43,6 +43,23 @@ public sealed class ToolRegistryTests
         Assert.True(registry.Find("explain_sql_b")!.InputSchema.GetProperty("properties").TryGetProperty("analyze", out _));
     }
 
+    /// <summary>So that the agent knows, and that MeowHub holds the change when masking is turned off.</summary>
+    [Fact]
+    public void The_description_says_that_data_is_masked()
+    {
+        var sources = new[] { Source("a", "Shop."), Source("b") };
+        Assert.Equal(["Execute SQL on the a (postgres) database. Personal data is masked. Shop.", "Execute SQL on the b (postgres) database. Personal data is masked."], Descriptions(new() { Enabled = true, PiiViPreset = true }));
+        Assert.Equal(["Execute SQL on the a (postgres) database. Shop.", "Execute SQL on the b (postgres) database. Personal data is masked."],
+            Descriptions(new() { Enabled = true, Rules = [new("b.*.*.x", MaskingStrategy.Full, 0, 0)] }));
+        Assert.DoesNotContain("masked", string.Concat(Descriptions(new() { PiiPreset = true })));
+
+        IEnumerable<string> Descriptions(MaskingConfig masking) => new ToolRegistry(new MeowQueryConfig
+        {
+            Defaults = new DefaultsConfig(400, 40, 15), Sources = sources, Tools = [], ToolNameSuffix = ToolNameSuffix.Auto, MaxResponseChars = 80_000,
+            Masking = masking, Audit = new AuditConfig(false, "", AuditRolling.Day, 1, 1, AuditSqlText.Full),
+        }).Tools.Where(t => t.Kind == ToolKind.ExecuteSql).Select(t => t.Description);
+    }
+
     [Fact]
     public void Hints_follow_read_only()
     {

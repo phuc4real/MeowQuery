@@ -1,5 +1,6 @@
 using System.Text.Json;
 using MeowQuery.Core.Configuration;
+using MeowQuery.Core.Masking;
 
 namespace MeowQuery.Core.Tools;
 
@@ -22,13 +23,14 @@ public sealed class ToolRegistry
     public ToolRegistry(MeowQueryConfig config, bool forceReadOnly = false)
     {
         var suffix = config.ToolNameSuffix == ToolNameSuffix.Always || (config.ToolNameSuffix == ToolNameSuffix.Auto && config.Sources.Count > 1);
+        var masking = MaskingEngine.For(config.Masking);
         Tools = config.Sources.SelectMany(source =>
         {
             var listed = config.Tools.Where(t => t.Source == source.Id).ToList();
             return Enum.GetValues<ToolKind>()
                 .Select(kind => (Kind: kind, Entry: listed.Find(t => t.Name == BaseName(kind))))
                 .Where(t => listed.Count == 0 || t.Entry is not null)
-                .Select(t => Define(t.Kind, source, suffix, forceReadOnly || t.Entry is { ReadOnly: true }, t.Entry?.MaxRows ?? source.MaxRows ?? config.Defaults.MaxRows));
+                .Select(t => Define(t.Kind, source, suffix, forceReadOnly || t.Entry is { ReadOnly: true }, t.Entry?.MaxRows ?? source.MaxRows ?? config.Defaults.MaxRows, masking?.Covers(source.Id) == true));
         }).ToList();
         _byName = Tools.ToDictionary(t => t.Name, StringComparer.Ordinal);
     }
@@ -44,13 +46,13 @@ public sealed class ToolRegistry
         _ => "explain_sql",
     };
 
-    private static ToolDefinition Define(ToolKind kind, SourceConfig source, bool suffix, bool readOnly, int maxRows)
+    private static ToolDefinition Define(ToolKind kind, SourceConfig source, bool suffix, bool readOnly, int maxRows, bool masked)
     {
         var name = suffix ? $"{BaseName(kind)}_{source.Id}" : BaseName(kind);
         var (description, schema, hints) = kind switch
         {
             ToolKind.ExecuteSql => (
-                $"Execute {(readOnly ? "read-only " : "")}SQL on the {source.Id} ({source.Engine.Name()}) database.{About(source)}",
+                $"Execute {(readOnly ? "read-only " : "")}SQL on the {source.Id} ({source.Engine.Name()}) database.{(masked ? " Personal data is masked." : "")}{About(source)}",
                 ExecuteSchema,
                 new ToolHints(readOnly, !readOnly, false)),
             ToolKind.SearchObjects => (

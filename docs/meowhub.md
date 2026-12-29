@@ -31,4 +31,5 @@ Changes that alter a tool's definition are held until you approve them:
 | `ReadOnly` turned on | breaking for `explain_sql`, which loses `analyze`; held for `execute_sql` |
 | A source's `Id` or `Description` | held |
 | `ToolNameSuffix`, a second source with `auto`, or an `Id` while names have a suffix | the tools get new names: the old ones are gone, the new ones start turned off |
-| Row limits, timeouts, passwords, masking, audit | none |
+| Masking turned on or off for a source | held: the description of `execute_sql` says that personal data is masked |
+| Row limits, timeouts, passwords, which columns are masked, the masking mode, audit | none |

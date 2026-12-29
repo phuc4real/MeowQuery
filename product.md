@@ -315,7 +315,7 @@ ADO.NET pooling is used, with `MaxPoolSize` configurable per source (default 10)
 - Runs one or more `;`-separated statements in order. Splitting uses an engine-aware lexer that respects strings, `[brackets]`, `"identifiers"`, comments, and PostgreSQL `$tag$` quoting.
 - **SQL Server exceptions to the `;` split:** a `BEGIN … END` block, a module's body (`CREATE PROCEDURE …`), `IF …; ELSE …`, and everything from a `DECLARE` on stay one statement, because a cut would change or break them. PostgreSQL's `BEGIN ATOMIC … END` body and SQLite's `CREATE TRIGGER` also stay whole.
 - **`@@ROWCOUNT`:** on a read-only tool it is always 1 after a `;`, because the escape check (FR-4.1) runs in between. On a tool that may write it is right.
-- Returns one result entry per statement: `columns`, `rows`, `count` (rows returned or affected), and `truncated`.
+- Returns one result entry per statement: `columns`, `rows`, `count` (rows returned or affected), and `truncated`. When columns are masked, `masked` names them, after `columns`.
 - PostgreSQL `COPY` from `STDIN` or to `STDOUT` is an `EXECUTION_ERROR`: there is no stream to the client.
 - SQL Server `PRINT` / info messages and PostgreSQL `NOTICE`s are returned in `messages`.
 - Duplicate column names get the suffixes `_1`, `_2`, as in DBHub **[Fact]**: the first keeps its name. A column without a name is `column_<position>`.
@@ -392,6 +392,7 @@ Rules for `analyze = true`:
 - Descriptions contain **no tunable values or runtime state**: no row limits, timeouts, versions or connection status. Limits are reported in results instead (`truncated`, `truncated_reason`).
 - The same holds for text inside input schemas: `description`, `title`, `default`, `examples`. MeowHub treats a change to any of them as a description change and holds it for approval (FR-12.1).
 - A description may name the engine and the source's `Description`, which helps hosts that search tools. The source `Description` is cut to its first 200 characters there, so a long one can't break the token budget (G2).
+- When masking can hide something of the source, the description of `execute_sql` says "Personal data is masked." It depends on the config alone, and a host that holds changed descriptions, such as MeowHub, so also asks the user when masking is turned off.
 
 **AC**
 - [x] With no `Tools` entries, `tools/list` returns exactly 3 tools per source, and the definitions total ≤ 400 tokens for one source.
@@ -656,7 +657,7 @@ In this example:
 ```json
 { "success": true,
   "data": { "source_id": "dev_sql",
-            "statements": [ { "sql": "SELECT Id, Email FROM dbo.Customers", "columns": ["Id","Email"], "rows": [[1,"j***@acme.com"]], "count": 1, "truncated": false } ],
+            "statements": [ { "sql": "SELECT Id, Email FROM dbo.Customers", "columns": ["Id","Email"], "masked": ["Email"], "rows": [[1,"j***@acme.com"]], "count": 1, "truncated": false } ],
             "messages": [] } }
 ```
 

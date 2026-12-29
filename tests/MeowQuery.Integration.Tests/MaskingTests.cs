@@ -158,6 +158,29 @@ public abstract class MaskingTests(ITestOutputHelper output) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_answer_names_the_masked_columns()
+    {
+        foreach (var masking in new[] { Pii, BestEffort(Pii) })
+        {
+            Assert.Equal("""["x","email"]""", (await SqlAsync("SELECT id, ssn AS x, email FROM people", masking)).Statement().GetProperty("masked").GetRawText());
+            Assert.False((await SqlAsync("SELECT id FROM people", masking)).Statement().TryGetProperty("masked", out _));
+        }
+        Assert.False((await SqlAsync("SELECT email FROM people", Off)).Statement().TryGetProperty("masked", out _));
+    }
+
+    [Fact]
+    public async Task Vietnamese_names_are_known_in_both_modes()
+    {
+        var strict = new Dictionary<string, string> { ["Enabled"] = "true", ["Presets__0"] = "pii-vi" };
+        await SqlAsync("CREATE TABLE khach (id int, SoDienThoai varchar(20), SoCCCD varchar(20)); INSERT INTO khach VALUES (1, '0912345678', '079204001234')", Off);
+        await SqlAsync("CREATE VIEW khach_view AS SELECT id AS ma, notes AS DiaChiGiaoHang FROM people", Off);
+        foreach (var masking in new[] { strict, BestEffort(strict) })
+            Assert.Equal("""[[1,"******5678","***"]]""", (await SqlAsync("SELECT id, SoDienThoai, SoCCCD FROM khach", masking)).Rows());
+        Assert.Equal("""[[1,"***"]]""", (await SqlAsync("SELECT * FROM khach_view", strict)).Rows());
+        Assert.Equal("MASKING_VIOLATION", (await SqlAsync("SELECT id FROM khach WHERE SoCCCD LIKE '1%'", strict)).Code());
+    }
+
+    [Fact]
     public async Task Rules_are_by_table_and_a_hash_can_be_grouped()
     {
         var rule = Rule($"{Id}.{Schema}.people.notes", "hash");

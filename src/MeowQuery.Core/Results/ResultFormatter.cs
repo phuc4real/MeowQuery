@@ -57,13 +57,21 @@ public sealed class ResultFormatter
         var known = _masking is null ? null : strict?.Next(Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToList(), _masking.Unknown);
         var masks = Enumerable.Range(0, reader.FieldCount).Select(MaskOf).ToArray();
         var types = masks.Select((m, i) => m is null ? "" : reader.GetDataTypeName(i)).ToArray();
+        var names = ColumnNames(reader);
         var entry = new StringBuilder(Json(j =>
         {
             j.WriteStartObject();
             j.WriteString("sql", CellWriter.Shorten(sql, MaxSqlEcho));
             j.WriteStartArray("columns");
-            foreach (var name in ColumnNames(reader)) j.WriteStringValue(name);
+            foreach (var name in names) j.WriteStringValue(name);
             j.WriteEndArray();
+            if (masks.Any(m => m is not null))
+            {
+                // Or the agent would take *** for the data, and a masked null for a real one.
+                j.WriteStartArray("masked");
+                for (var i = 0; i < masks.Length; i++) if (masks[i] is not null) j.WriteStringValue(names[i]);
+                j.WriteEndArray();
+            }
             j.WriteEndObject();
         }));
         entry.Length--;

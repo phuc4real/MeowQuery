@@ -10,7 +10,7 @@ Finds schemas, tables, views, columns, indexes, procedures and functions, in mor
 
 ## `execute_sql`
 
-Runs one or more statements, and stops at the first error. Results are cut at `MaxRows` rows and `MaxResponseChars` characters.
+Runs one or more statements, and stops at the first error. Results are cut at `MaxRows` rows and `MaxResponseChars` characters. When columns are [masked](masking.md), `masked` names them.
 
 SQL is split into statements at each `;`. On SQL Server:
 

@@ -176,6 +176,7 @@ public sealed class MaskingTests
         formatter.AddAffected("DELETE", 3);
         var response = formatter.Complete();
         Assert.Equal("""[["m***@x.com","***","***",5]]""", JsonDocument.Parse(response.Json).RootElement.GetProperty("data").GetProperty("statements")[0].GetProperty("rows").GetRawText());
+        Assert.Equal("""["email","a","b"]""", JsonDocument.Parse(response.Json).RootElement.GetProperty("data").GetProperty("statements")[0].GetProperty("masked").GetRawText());
         Assert.Equal(["b", "dbo.Customers.ssn", "email"], response.Stats!.MaskedColumns);
         Assert.Equal((1, 3, false), (response.Stats.RowsReturned, response.Stats.RowsAffected, response.Stats.Truncated));
     }

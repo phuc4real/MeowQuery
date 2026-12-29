@@ -26,7 +26,11 @@ Masking is off by default. This turns it on for the columns that the presets kno
 - **Preset `pii-vi`:** Vietnamese names, with or without marks and in any style (`HoTen`, `so_dien_thoai`, `Ngày sinh`, `DiaChiGiaoHang`, `soCCCD`): people's names, phone, e-mail, birth date, address, identity papers, tax and insurance numbers, licence plates, bank accounts and cards. A bare `Ten` is not in it, since a product has one too, nor is `LoaiCCCD` or `DiaChiId`, which only say something about such a value.
 - **`Exclude`:** only takes away what a preset found.
 
-`search_objects` marks the masked columns at `full` detail.
+The agent is told:
+
+- A result names its masked columns in `masked`, so `***` isn't taken for the data.
+- The description of `execute_sql` says that personal data is masked.
+- `search_objects` marks the masked columns at `full` detail.
 
 ## Strategies
 
