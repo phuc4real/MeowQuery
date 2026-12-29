@@ -93,3 +93,9 @@ dotnet tool update -g MeowQuery --version <version> --source <folder>
 **Updating from 1.0 to 1.1:** a config with masking on and no `Mode` becomes strict, so a query such as `WHERE email = …` is refused. `"Mode": "best-effort"` brings the old behaviour back; read [what it lets through](masking.md#best-effort-mode) first.
 
 **Updating to 1.1.1:** a remote PostgreSQL source with no `SslMode` now requires TLS, where before it would accept a plaintext connection. If your server can't do TLS, set `SslMode` to `disable` (or `prefer`) explicitly. This release also hardens strict masking against the bypasses found in the v1.1.0 security audit; no config change is needed for it.
+
+**Updating to 1.2.0:**
+
+- The audit log no longer has the values in the SQL. `"SqlText": "full"` brings them back.
+- With masking on, the description of `execute_sql` says so, and MeowHub holds that change until you approve it.
+- `--validate` may show a new warning, about a login that may write. The exit code is as before.

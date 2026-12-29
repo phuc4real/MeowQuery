@@ -54,7 +54,7 @@
 
 ## Not in this plan
 
-- **Moved to later by D-27** (§5.4): DB classification (FR-10.6), custom tools (FR-3), the audit extensions `redact-literals` and `fail-closed` (FR-11.4). The rest of v1.1 is built, see the end of this file.
+- **Moved to later by D-27** (§5.4): DB classification (FR-10.6), custom tools (FR-3), the audit extension `fail-closed` (FR-11.4). `redact-literals` came in 1.2.0. The rest of v1.1 is built, see the end of this file.
 - **Later, on demand** (§5.1, §5.4): team pilot, NuGet publishing, binaries, SBOM, MCP registry, Cursor and VS Code checks, Windows CI, `health_check`, SSH tunnel, hot reload, OpenTelemetry, Docker image, NTLM off Windows, HTTP.
 - **MeowHub's side** of the findings (its backlog).
 
@@ -365,6 +365,21 @@ A code review and security audit of v1.1.0 (`5be7a36`, 2026-12-25) found that st
 - **Tests:** Core 1,673, integration green on SQL Server 2022 + PostgreSQL 13/17 + SQLite, protocol 42. New theories encode every audit bypass and the legitimate SQL near it; a SQL Server integration test holds uncommitted DDL on a second connection for D12.
 - [ ] **Release:** `<Version>` bumped to 1.1.1, docs updated; then merge to `main`, tag `v1.1.1`, CI green, GitHub release with the tool package. `backlog.md` stays untracked.
 - **To know when updating:** remote PostgreSQL with no `SslMode` now requires TLS; set it to `disable` or `prefer` if the server can't do TLS.
+
+## 1.2.0: what the agent and the audit log see
+
+From a look at another MCP server (PeterGuard), whose ideas were compared with MeowQuery's. Built 2026-12-29 (D-29).
+
+- [x] Preset `pii-vi` (FR-10.2). **Found by its test:** PostgreSQL makes one word of an unquoted `SoDienThoai`, so longer terms also count as the beginning of such a name.
+- [x] `masked` in a result, and "Personal data is masked." in the description of `execute_sql` (FR-9.1, FR-2.6).
+- [x] `redact-literals`, the new default (FR-11.2).
+- [x] `--validate` warns about a login that may write behind read-only tools (FR-5.4, R-1). **Found by its test:** every member of `db_datareader` owns the empty schema of that name; those schemas are left out.
+- **Left out:** hiding expressions and the values in error texts. They were first built on 1.0.2, on a checkout that was 16 commits behind; strict masking does both better.
+- **Known limit:** in best-effort mode a preset goes by the table's column on SQLite, not by the name that a view gives it. Strict mode masks both.
+- **Tests** on Windows: Core 1,688, integration 353 (8 more only by hand), protocol 42. In the full run the SQL Server host test and the start-up test timed out while the machine was short of memory, and passed when run on their own. No package with a known vulnerability, all licenses allowed.
+- **Start-up**, 15 runs each in turn on the same busy machine: 1.1.1 median 1,079 ms, now 971 ms.
+- **Not tested:** 1.2.0 through MeowHub.
+- [ ] **Release:** push `main`, CI green, tag `v1.2.0`, GitHub release with the tool package.
 
 ## Requirement map
 

@@ -8,8 +8,8 @@
 | Databases | SQL Server, PostgreSQL, SQLite |
 | Transport | stdio (local only) |
 | License | MIT |
-| Status | **v1.1 released** (1.1.1) |
-| Date | 2026-12-21, last changed 2026-12-26 |
+| Status | **v1.1 released** (1.1.1), 1.2.0 ready |
+| Date | 2026-12-21, last changed 2026-12-29 |
 
 **Revision history**
 | Version | Change |
@@ -37,6 +37,7 @@
 | v1.1.0 | **v1.1 rescoped (D-27) and built:** strict masking, `GO`, Entra ID. Custom tools, database classification and the audit extensions move to later (§5.4). **Strict masking (FR-10.5)** as built: it is the default, it follows columns through subqueries, CTEs and views, and refuses what it can't follow; `DISTINCT`, `UNION` without `ALL`, copies to unmasked places, other databases and names that show data or SQL of others are refused too; error messages lose their values. A-7 settled: the custom lexer with a reader of our own, no ScriptDom. The 10% latency limit is not met by strict mode (FR-10 AC). **Entra ID (FR-1.8):** three modes, none of them interactive. **`GO` (FR-2.3).** What real PII needs is new in §5.3 |
 | v1.1.1 | **D-28:** strict masking is excepted from the 10% latency limit, on all three engines (FR-10 AC). Measured again first, with the same outcome |
 | v1.1.2 | **Security audit of 1.1.0 and hardening (software release 1.1.1, 2026-12-26).** A review found strict masking (FR-10.5) could be bypassed on all three engines, including through a read-only tool; all of it is now refused, with the known-good SQL near each case still running. **Decision:** a remote PostgreSQL source with no `SslMode` set now requires TLS, where 1.1.0 would accept plaintext (FR-1.2). No requirement changed; the fixes bring the build in line with FR-10.5 as written. Findings are in `backlog.md` |
+| v1.2.0 | **Software release 1.2.0 (D-29)**, after a look at another MCP server (PeterGuard): preset `pii-vi` for Vietnamese column names (FR-10.2); the agent is told what is masked, by `masked` in a result (FR-9.1) and a sentence in the description (FR-2.6); `redact-literals`, now the default (FR-11.2); `--validate` warns about a login that may write behind read-only tools (FR-5.4, R-1) |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -182,7 +183,7 @@ v1.0 is built in milestones, in order of value to its one user. v1.0 is released
 | Masking | **Strict mode** (blocks masked columns used in expressions or predicates), redaction of masked values in DB error messages |
 | SQL Server | `GO` batch separator **[D-6]**, Entra ID authentication **[D-10]** |
 
-Moved to later by D-27: custom tools (FR-3), PII from database classification metadata (FR-10.6), the audit extensions (FR-11.4).
+Moved to later by D-27: custom tools (FR-3), PII from database classification metadata (FR-10.6), the audit extensions (FR-11.4). Of those, `redact-literals` came in 1.2.0 (D-29).
 
 ### 5.3 Release gate for real PII
 MeowQuery **must not be pointed at a database with real PII with best-effort masking**, which expressions such as `UPPER(email)` get around, or without masking. Query results go into the coding agent's context. Strict masking (v1.1) is a guardrail, not access control, so a database with real PII also needs:
@@ -1092,6 +1093,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 |---|---|
 | **v1.0 Personal** | §5.1: M1–M3 released as 1.0.0, M4 and M5 as 1.0.2. **Done** |
 | **v1.1 Governance** | §5.2: strict masking, error redaction, `GO` separator, Entra ID. **Released** (1.1.0, 2026-12-24); strict masking hardened after a security audit in **1.1.1** (2026-12-26) |
+| **1.2.0** | Preset `pii-vi`, `masked` in results, `redact-literals`, a warning of `--validate` about logins that may write (D-29) |
 | **Later (on demand)** | Custom tools, DB classification, audit extensions, `health_check`, SSH tunnel, hot reload, OpenTelemetry, Docker image, NTLM on Linux/macOS, HTTP transport + auth, more engines |
 
 ---
@@ -1129,6 +1131,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | D-26 | **SQL Server may exceed the 10% masking latency limit.** The extra time, about 1.3 ms a call on a local container, is the round trip that asks where the columns come from. Matching by the result's column names alone would save it, but `SELECT email AS x` would no longer be masked (2026-12-23) | FR-10 |
 | D-27 | **v1.1 is strict masking, `GO` and Entra ID.** Custom tools, database classification and the audit extensions are not important enough now and move to later (2026-12-23) | §5.2, §5.4, FR-3, FR-10.6, FR-11.4 |
 | D-28 | **Strict masking may exceed the 10% masking latency limit, on all three engines.** It adds about 0.4 to 5 ms a call on local databases, most of it for asking the database whether its tables changed. Keeping that answer for a while would save it, and let a view made a moment ago show what it shouldn't. Not measured on a database across a network, where the extra round trips may weigh more (2026-12-23) | FR-10 |
+| D-29 | **`redact-literals` is taken back from later (D-27) and is the default.** The audit log otherwise keeps the personal data that an agent writes in a condition. The same release brings the Vietnamese preset, `masked` in results and the login warning (2026-12-29) | FR-2.6, FR-5.4, FR-9.1, FR-10.2, FR-11.2 |
 
 ### 13.2 Assumptions
 | ID | Assumption |
