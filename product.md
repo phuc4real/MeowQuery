@@ -518,6 +518,7 @@ Rules for `analyze = true`:
 - An unknown setting is an error, so a misspelt `ReadOnly` can't pass unseen. So is an on/off, number or choice setting that is there but empty: an empty `ReadOnly` must not mean `false`. `MEOWQUERY_READONLY` follows the same rule.
 - All errors are reported together. A message shows a value as written in the config, before `${VAR}` is replaced, and never repeats a part of a wrong DSN.
 - `--validate` checks the config and connectivity, then exits non-zero on any error.
+- `--validate` also warns, without changing the exit code, when every SQL tool of a source is read-only but its login may write (R-1). SQL Server: `INSERT`, `UPDATE`, `DELETE` or `ALTER` on the database, a schema or a table. PostgreSQL: a superuser, or a right to write to a table or column. Not checked on SQLite, whose file is opened read-only.
 
 **FR-5.5 Example (`meowquery.json`, v1.0):**
 
@@ -1144,7 +1145,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 ### 13.3 Risks
 | ID | Risk | Mitigation |
 |---|---|---|
-| R-1 | SQL Server has no session-level read-only mode, so layer 2 is weaker | Classifier is the primary defense. Corpus tests. Docs recommend read-only logins |
+| R-1 | SQL Server has no session-level read-only mode, so layer 2 is weaker | Classifier is the primary defense. Corpus tests. Docs recommend read-only logins, and `--validate` warns about a login that may write |
 | R-2 | v1.0 best-effort masking is easy to bypass | §5.3 release gate. Startup notice. Strict mode, the default since v1.1 |
 | R-3 | `GetColumnSchema()` base-column metadata varies by provider and query shape | Name/alias fallback. Per-engine integration tests |
 | R-4 | `ntlm` impersonation may interact badly with SqlClient pooling | M4 spike. Fallback: `Pooling=false` for `ntlm` sources |

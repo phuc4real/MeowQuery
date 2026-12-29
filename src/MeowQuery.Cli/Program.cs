@@ -59,14 +59,18 @@ if (options.Validate)
         try
         {
             await dispatcher.Connector(source.Id).CheckAsync(CancellationToken.None);
-            return (source.Id, Problem: null);
+            return (source.Id, Problem: (string?)null, Warning: await WriteWarningAsync(source));
         }
         catch (Exception e) when (e is ToolException or System.Data.Common.DbException)
         {
-            return (source.Id, Problem: (string?)new Redactor(config.Sources).Redact(e.Message));
+            return (source.Id, Problem: new Redactor(config.Sources).Redact(e.Message), Warning: null);
         }
     }));
-    foreach (var (id, problem) in checks) StandardStreams.Error.WriteLine($"  - {id}: {problem ?? "connected"}");
+    foreach (var (id, problem, warning) in checks)
+    {
+        StandardStreams.Error.WriteLine($"  - {id}: {problem ?? "connected"}");
+        if (warning is not null) StandardStreams.Error.WriteLine($"    warning: {warning}");
+    }
     return checks.All(c => c.Problem is null) ? Ok : ConnectionError;
 }
 
@@ -89,6 +93,23 @@ AuditLogger? Audit(AuditConfig settings, Redactor redactor) => AuditLogger.For(s
 {
     if (options.LogLevel <= LogLevel.Warning) StandardStreams.Error.WriteLine($"warning: {text}");
 });
+
+// Read-only tools on a login that may write rest on MeowQuery's own check, above all on SQL Server (R-1).
+async Task<string?> WriteWarningAsync(SourceConfig source)
+{
+    var tools = registry.Tools.Where(t => t.Source == source && t.Kind != ToolKind.SearchObjects).ToList();
+    if (tools.Count == 0 || tools.Any(t => !t.ReadOnly)) return null;
+    try
+    {
+        return await dispatcher.Connector(source.Id).WritableAsync(CancellationToken.None) is { } where
+            ? $"the tools are read-only, but the login may write to {where}. Use a login that can only read, so that the database refuses a write too"
+            : null;
+    }
+    catch (Exception e) when (e is ToolException or System.Data.Common.DbException)
+    {
+        return "the tools are read-only, but whether the login may write could not be checked";
+    }
+}
 
 async Task<int> RefuseAsync(IReadOnlyList<string> reasons, Redactor redactor)
 {

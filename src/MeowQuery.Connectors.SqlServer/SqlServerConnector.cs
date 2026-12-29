@@ -38,6 +38,26 @@ public sealed class SqlServerConnector(SourceConfig source, DefaultsConfig defau
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
     }
 
+    /// <summary>The rights on the database, its schemas and its tables, roles included. Not EXECUTE: a procedure may write, but a
+    /// read-only tool runs none.</summary>
+    public async Task<string?> WritableAsync(CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        // Schemas 16384 to 16399 are the empty ones that the fixed roles own: every member of db_datareader may write to that one.
+        await using var command = new SqlCommand("""
+            SELECT CASE
+                WHEN EXISTS (SELECT 1 FROM (VALUES ('INSERT'), ('UPDATE'), ('DELETE'), ('ALTER')) p (name) WHERE HAS_PERMS_BY_NAME(QUOTENAME(DB_NAME()), 'DATABASE', p.name) = 1)
+                    THEN 'the whole database'
+                WHEN EXISTS (SELECT 1 FROM sys.schemas s CROSS JOIN (VALUES ('INSERT'), ('UPDATE'), ('DELETE'), ('ALTER')) p (name)
+                    WHERE s.schema_id NOT BETWEEN 16384 AND 16399 AND HAS_PERMS_BY_NAME(QUOTENAME(s.name), 'SCHEMA', p.name) = 1) THEN 'at least one schema'
+                WHEN EXISTS (SELECT 1 FROM sys.objects o CROSS JOIN (VALUES ('INSERT'), ('UPDATE'), ('DELETE'), ('ALTER')) p (name)
+                    WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0
+                        AND HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(o.schema_id)) + '.' + QUOTENAME(o.name), 'OBJECT', p.name) = 1) THEN 'at least one table'
+            END
+            """, connection) { CommandTimeout = defaults.QueryTimeout };
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+    }
+
     public async Task<ToolResponse> ExecuteAsync(ExecuteRequest request, CancellationToken ct)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);

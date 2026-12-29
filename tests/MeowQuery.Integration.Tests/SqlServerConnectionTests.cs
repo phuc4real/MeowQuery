@@ -67,6 +67,40 @@ public sealed class SqlServerConnectionTests(SqlServerFixture server)
         Assert.Equal("[[1]]", (await db.SqlAsync("SELECT 1")).Rows());
     }
 
+    [Fact]
+    public async Task Validate_says_when_the_login_may_write()
+    {
+        var db = await server.CreateAsync();
+        var password = "Rd-" + Guid.NewGuid().ToString("N") + "-A1";
+        var login = "l_" + Guid.NewGuid().ToString("N");
+        await server.CreateLoginAsync(login, password);
+        await SqlServerFixture.RunAsync(db.ConnectionString, $"CREATE USER {login} FOR LOGIN {login}", $"ALTER ROLE db_datareader ADD MEMBER {login}", "CREATE SCHEMA other");
+        var b = new SqlConnectionStringBuilder(db.ConnectionString) { UserID = login, Password = password };
+        var config = new TestDatabase(b.ConnectionString).Config(readOnly: true);
+        var connector = new SqlServerConnector(config.Sources[0], config.Defaults);
+
+        Assert.Null(await connector.WritableAsync(default));
+        Assert.DoesNotContain("warning", await ValidateAsync("--readonly"));
+        await SqlServerFixture.RunAsync(db.ConnectionString, $"GRANT UPDATE ON dbo.t TO {login}");
+        Assert.Equal("at least one table", await connector.WritableAsync(default));
+        await SqlServerFixture.RunAsync(db.ConnectionString, $"GRANT INSERT ON SCHEMA::other TO {login}");
+        Assert.Equal("at least one schema", await connector.WritableAsync(default));
+        await SqlServerFixture.RunAsync(db.ConnectionString, $"ALTER ROLE db_datawriter ADD MEMBER {login}");
+        Assert.Equal("the whole database", await connector.WritableAsync(default));
+        Assert.Contains("the login may write to the whole database", await ValidateAsync("--readonly"));
+        // Tools that may write are meant to.
+        Assert.DoesNotContain("warning", await ValidateAsync());
+
+        async Task<string> ValidateAsync(params string[] args)
+        {
+            var dsn = $"sqlserver://{login}:${{SQL_PASSWORD}}@{b.DataSource.Replace("tcp:", "").Replace(',', ':')}/{b.InitialCatalog}?trustServerCertificate=true";
+            using var process = new ServerProcess(["--dsn", dsn, "--validate", .. args], ("SQL_PASSWORD", password));
+            var (code, _, _, stderr) = await process.CloseAsync();
+            Assert.True(code == 0 && stderr.Contains("default: connected"), stderr);
+            return stderr;
+        }
+    }
+
     /// <summary>Below the range that Windows, Linux and Docker give ports from: otherwise another container may take the port
     /// while the test has its own stopped.</summary>
     internal static int FreePort()

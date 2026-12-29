@@ -36,4 +36,8 @@ public interface IDbConnector
 
     /// <summary>Connects, for --validate.</summary>
     Task CheckAsync(CancellationToken ct);
+
+    /// <summary>Where the login may change data, in words ("the whole database"), for --validate. Null: nowhere that was found, or an
+    /// engine without logins.</summary>
+    Task<string?> WritableAsync(CancellationToken ct) => Task.FromResult<string?>(null);
 }

@@ -74,6 +74,8 @@ The driver's own connection string, together with `Type`.
 | 1 | A source can't be reached |
 | 2 | The config is wrong |
 
+It warns, without changing the exit code, when every tool that runs SQL on a source is read-only but its login may write. Then only MeowQuery's own check stands in the way: use a login that can only read, so that the database refuses a write too.
+
 When it runs as a server, the log goes to stderr and has no SQL or data in it.
 
 ## Installing and updating

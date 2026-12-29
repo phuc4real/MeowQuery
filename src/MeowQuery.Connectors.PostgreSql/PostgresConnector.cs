@@ -47,6 +47,22 @@ public sealed class PostgresConnector(SourceConfig source, DefaultsConfig defaul
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);
     }
 
+    /// <summary>A superuser, or a right on any table, a column's included.</summary>
+    public async Task<string?> WritableAsync(CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand("""
+            SELECT CASE
+                WHEN (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user) THEN 'everything (it is a superuser)'
+                WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE c.relkind IN ('r', 'p', 'v', 'f') AND c.relpersistence <> 't' AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+                        AND has_schema_privilege(n.oid, 'USAGE')
+                        AND (has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE') OR has_any_column_privilege(c.oid, 'INSERT, UPDATE'))) THEN 'at least one table'
+            END
+            """, connection);
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+    }
+
     public async Task<ToolResponse> ExecuteAsync(ExecuteRequest request, CancellationToken ct)
     {
         await using var connection = await OpenAsync(ct).ConfigureAwait(false);

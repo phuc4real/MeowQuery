@@ -331,6 +331,26 @@ public abstract class PostgresTests(PostgresFixture server, ITestOutputHelper ou
         Assert.Contains("needs the right to make that write", write.Error());
     }
 
+    [Fact]
+    public async Task A_login_that_may_write_is_noticed()
+    {
+        var login = "w_" + Guid.NewGuid().ToString("N");
+        await _db.RunAsync($"CREATE ROLE {login} LOGIN PASSWORD 'reader-pw'", $"GRANT SELECT ON t TO {login}");
+        Assert.Null(await WritableAsync());
+        await _db.RunAsync($"GRANT UPDATE (v) ON t TO {login}");
+        Assert.Equal("at least one table", await WritableAsync());
+        await _db.RunAsync($"REVOKE UPDATE (v) ON t FROM {login}", $"GRANT DELETE ON t TO {login}");
+        Assert.Equal("at least one table", await WritableAsync());
+        await _db.RunAsync($"ALTER ROLE {login} SUPERUSER");
+        Assert.Equal("everything (it is a superuser)", await WritableAsync());
+
+        Task<string?> WritableAsync()
+        {
+            var config = _db.With(b => { b.Username = login; b.Password = "reader-pw"; }).Config(readOnly: true);
+            return new PostgresConnector(config.Sources[0], config.Defaults).WritableAsync(default);
+        }
+    }
+
     // ---- Connections
 
     [Fact]

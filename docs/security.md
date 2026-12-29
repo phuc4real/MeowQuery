@@ -21,7 +21,7 @@ Results go into the agent's context. When in doubt, assume that a database holds
 | PostgreSQL | in a `READ ONLY` transaction |
 | SQLite | on a connection that can't write |
 
-- **It is not a permission boundary.** Use a login that can only read wherever it matters.
+- **It is not a permission boundary.** Use a login that can only read wherever it matters. `--validate` [warns](configuration.md#checking-a-config) about one that may write.
 - **Without `ReadOnly`, the agent can change data.** There is no confirmation in MeowQuery.
 - **SQLite has no logins:** whoever can read the file sees all of it, and a tool without `ReadOnly` can `ATTACH` other files.
 
