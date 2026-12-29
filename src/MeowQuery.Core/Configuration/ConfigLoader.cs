@@ -154,9 +154,11 @@ public static class ConfigLoader
     {
         var salt = r.String("HashSalt");
         var pii = false;
+        var piiVi = false;
         foreach (var (path, value) in r.Strings("Presets"))
             if (string.Equals(value, "pii", StringComparison.OrdinalIgnoreCase)) pii = true;
-            else r.Error("Presets", $"{path} is not a known preset. The only one is: pii");
+            else if (string.Equals(value, "pii-vi", StringComparison.OrdinalIgnoreCase)) piiVi = true;
+            else r.Error("Presets", $"{path} is not a known preset. Known: pii, pii-vi");
         var rules = new List<MaskingRule>();
         foreach (var rule in r.Objects("Rules"))
         {
@@ -177,7 +179,7 @@ public static class ConfigLoader
             if (Match(item) is { } match) exclude.Add(match);
             item.RejectUnknown();
         }
-        var masking = new MaskingConfig { Enabled = r.Bool("Enabled") ?? false, Strict = r.Enum("Mode", MaskingModes) ?? true, HashSalt = salt, PiiPreset = pii, Rules = rules, Exclude = exclude };
+        var masking = new MaskingConfig { Enabled = r.Bool("Enabled") ?? false, Strict = r.Enum("Mode", MaskingModes) ?? true, HashSalt = salt, PiiPreset = pii, PiiViPreset = piiVi, Rules = rules, Exclude = exclude };
         r.RejectUnknown();
         return masking;
 

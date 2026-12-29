@@ -47,6 +47,38 @@ public sealed class MaskingTests
     [InlineData("microphone")]
     public void The_preset_leaves(string column) => Assert.Null(Engine().Find("dev", column, From(column)));
 
+    private static readonly MaskingEngine Vietnamese = MaskingEngine.For(new MaskingConfig { Enabled = true, PiiViPreset = true })!;
+
+    [Theory]
+    [InlineData("HoTen|ho_ten_khach_hang|Họ và tên|hoten|HOTEN|TenKH|TenNhanVien|HoDem|TenCha|NguoiLienHe", MaskingStrategy.Partial)]
+    [InlineData("SoDienThoai|SDT|SĐT|sdt2|SDTKhachHang|DienThoaiDiDong|so_dt|SoTaiKhoan|STK|SoThe", MaskingStrategy.Partial)]
+    [InlineData("SoCCCD|CCCD|so_cccd|Số CCCD|CMND|CCCDNguoiMua|HoChieu|MaSoThue|MST|SoBHXH|BienSoXe|DiaChi|địa chỉ|DiaChiThuongTru|QueQuan|NoiSinh|dia_chi_ip", MaskingStrategy.Full)]
+    [InlineData("NgaySinh|nam_sinh|Ngày sinh|ngaysinh", MaskingStrategy.RedactType)]
+    [InlineData("Email|EmailKhachHang|ThuDienTu", MaskingStrategy.Email)]
+    public void The_vietnamese_preset_knows(string columns, MaskingStrategy strategy) =>
+        Assert.All(columns.Split('|'), c => Assert.Equal(strategy, Vietnamese.Find("dev", "x", From(c))?.Strategy));
+
+    /// <summary>As PostgreSQL keeps them when they were not quoted.</summary>
+    [Theory]
+    [InlineData("hotenkhachhang|hovaten|tennhanvien|tenkh", MaskingStrategy.Partial)]
+    [InlineData("sodienthoai|sodienthoaikhachhang|sdtkhach|dienthoainha|sotaikhoan|SODIENTHOAI", MaskingStrategy.Partial)]
+    [InlineData("socccd|cccdnguoimua|socmnd|sohochieu|masothue|sobhxh|diachi|diachigiaohang", MaskingStrategy.Full)]
+    [InlineData("ngaysinhcon|namsinh", MaskingStrategy.RedactType)]
+    public void The_vietnamese_preset_knows_names_without_word_edges(string columns, MaskingStrategy strategy) => The_vietnamese_preset_knows(columns, strategy);
+
+    [Theory]
+    [InlineData("soluong|sotien|sothang|khoten|tenkho|tenkhachsan|loaicccd|cccdngaycap|diachiid|mstatus|software|source|hotline|social|stkey|sodu|sohoadon")]
+    [InlineData("SoLuong|ChatLuong|KhoiLuong|TenSanPham|TenKhachSan|TenBoPhan|TenKho|KhoTen|Ten|Gia|ThanhTien|NgayLap|NgayTao|MaKhachHang|KhachHangId|TienBHXH|GhiChu|TrangThai")]
+    [InlineData("LoaiCCCD|DiaChiId|DaXacThucSDT|CCCDNgayCap|SoThang|BienSo|Hotline|name|total|EmailTemplate||_|\ud800")]
+    public void The_vietnamese_preset_leaves(string columns) => Assert.All(columns.Split('|'), c => Assert.Null(Vietnamese.Find("dev", c, From(c))));
+
+    [Fact]
+    public void Each_preset_is_on_its_own()
+    {
+        Assert.Null(Engine().Find("dev", "x", From("SoCCCD")));
+        Assert.Null(Vietnamese.Find("dev", "x", From("ssn")));
+    }
+
     [Fact]
     public void An_origin_counts_more_than_the_name_in_the_result()
     {

@@ -708,9 +708,10 @@ In this example:
 | Network identifiers | `ip_address`, `client_ip` | `full` |
 | Payment card | `card_number`, `credit_card`, `pan` | `partial` (last 4) |
 
-3. **`Exclude[]`** removes preset false positives. It never overrides an explicit rule.
+3. **`pii-vi` preset** (opt-in, next to or instead of `pii`). Vietnamese names of the same categories, plus social and health insurance numbers, licence plates and bank accounts. A name is read as words without their marks, so `HoTenKhachHang`, `ho_ten_khach_hang` and `Họ tên khách hàng` are the same, and a term must be whole words of it. PostgreSQL turns an unquoted `SoDienThoaiKhachHang` into one word, so there a longer term also counts as the beginning of the name, after `so` too. Names about such a value are left out (`LoaiCCCD`, `DiaChiId`, `CCCDNgayCap`), and so is a bare `Ten`. It is a preset of its own, so that nobody's `pii` begins to hide or refuse more.
+4. **`Exclude[]`** removes preset false positives. It never overrides an explicit rule.
 
-Precedence: rules, then preset. Database classification (FR-10.6, later) would come between them.
+Precedence: rules, then `pii`, then `pii-vi`. Database classification (FR-10.6, later) would come between them.
 
 **FR-10.3 Strategies:**
 
@@ -1136,7 +1137,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | A-6 | The audit `principal` is the OS user running MeowQuery. |
 | A-7 | ~~A custom lexer is enough for v1.0 read-only classification. Strict masking (v1.1) may need a real parser.~~ **Settled (v1.1):** no parser was needed (§9.2). |
 | A-8 | The v1.0 delivery plan (§11.1) is an estimate for the owner working 10–15 h a week, not a commitment. M1–M3 come to about 10–12 weeks. |
-| A-9 | The `pii` preset pattern list (FR-10.2) is a starting point, to be refined from use. |
+| A-9 | The preset pattern lists (FR-10.2) are a starting point, to be refined from use. |
 | A-10 | MeowHub's behaviour in FR-12.1 is as of commit `72a99a7` (2026-12-23; v0.3.0, M8 done). The tool timeout is a per-tool setting. The 8-server limit, the 10-minute idle stop, the 2 s stop grace and the 25,000-token cap are fixed in code but may change. M12 (Omni, `_fields`) changes how Claude Code reaches MeowQuery. FR-12 is checked again against the MeowHub version current at release. |
 
 ### 13.3 Risks

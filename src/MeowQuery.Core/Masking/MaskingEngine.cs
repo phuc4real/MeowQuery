@@ -11,7 +11,7 @@ public sealed record ColumnOrigin(string Schema, string Table, string Column, bo
     public override string ToString() => $"{Schema}.{Table}.{Column}";
 }
 
-/// <summary>Finds the columns to mask (FR-10): the most specific rule, or else the <c>pii</c> preset unless excluded. An expression
+/// <summary>Finds the columns to mask (FR-10): the most specific rule, or else a preset unless excluded. An expression
 /// such as UPPER(email) has no origin, and is matched only by the name it has in the result: strict mode refuses it before it runs.</summary>
 public sealed class MaskingEngine
 {
@@ -32,6 +32,7 @@ public sealed class MaskingEngine
     ];
 
     private readonly bool _pii;
+    private readonly bool _piiVi;
     private readonly string _salt;
     private readonly List<(Pattern Pattern, MaskingRule Rule)> _rules;
     private readonly List<Pattern> _exclude;
@@ -40,6 +41,7 @@ public sealed class MaskingEngine
     {
         Strict = config.Strict;
         _pii = config.PiiPreset;
+        _piiVi = config.PiiViPreset;
         _salt = config.HashSalt ?? "";
         // Most specific first: more parts without a '*', then more characters that are not '*', then the order of the config.
         _rules = config.Rules.Select(r => (Pattern: new Pattern(r.Match), Rule: r)).OrderByDescending(r => r.Pattern.ExactParts).ThenByDescending(r => r.Pattern.Letters).ToList();
@@ -63,16 +65,23 @@ public sealed class MaskingEngine
         foreach (var (pattern, rule) in _rules)
             if (origins.Any(o => pattern.Matches(source, o)) || (origins.All(o => !o.Exact) && origins.Select(o => o.Column).Append(name).Any(n => pattern.MatchesName(source, n))))
                 return new ColumnMask(shown, rule.Strategy, rule.KeepFirst, rule.KeepLast, _salt);
-        if (!_pii || origins.Any(o => _exclude.Any(e => e.Matches(source, o)))) return null;
+        if (origins.Any(o => _exclude.Any(e => e.Matches(source, o)))) return null;
         // Without an origin, an exclusion of one table's column could be about another one.
         if (origins.Count == 0 && _exclude.Any(e => e.AnyTable && e.MatchesName(source, name))) return null;
         foreach (var candidate in origins.Count > 0 ? origins.Select(o => o.Column) : [name])
-        {
-            var plain = Plain(candidate);
-            foreach (var (names, endings, strategy, first, last) in Pii)
-                if (names.Contains(plain) || endings.Any(e => EndsWithField(candidate, e))) return new ColumnMask(shown, strategy, first, last, _salt);
-        }
+            if (Preset(candidate) is var (strategy, first, last)) return new ColumnMask(shown, strategy, first, last, _salt);
         return null;
+    }
+
+    private (MaskingStrategy Strategy, int First, int Last)? Preset(string column)
+    {
+        if (_pii)
+        {
+            var plain = Plain(column);
+            foreach (var (names, endings, strategy, first, last) in Pii)
+                if (names.Contains(plain) || endings.Any(e => EndsWithField(column, e))) return (strategy, first, last);
+        }
+        return _piiVi ? VietnameseColumns.Find(column) : null;
     }
 
     /// <summary>The docs promise <c>*_phone</c>, not <c>headphone</c> (spike D4): the ending is the column's last field, so it stands

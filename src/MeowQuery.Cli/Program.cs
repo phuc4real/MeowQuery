@@ -37,7 +37,7 @@ if (loaded.Config is not { } config) return await RefuseAsync(loaded.Errors, new
 var warnings = loaded.Warnings.ToList();
 if (config.Masking.Enabled) warnings.Add(config.Masking.Strict ? MaskingEngine.StrictNotice : MaskingEngine.BestEffortNotice);
 // Nobody may take unmasked rows for masked ones (FR-10.4).
-var masks = config.Masking.PiiPreset || config.Masking.Rules.Count > 0;
+var masks = config.Masking.HasRules;
 if (config.Masking.Enabled && !masks) warnings.Add("Masking.Enabled is true, but there are no Rules and no Presets, so nothing is masked");
 if (!config.Masking.Enabled && masks) warnings.Add("Masking has Rules or Presets, but Enabled is not true, so nothing is masked");
 // The text isn't shown: a part of a password that holds a ';' looks like an unknown key.

@@ -90,8 +90,15 @@ public sealed class MaskingConfig
     public bool Strict { get; init; } = true;
     public string? HashSalt { get; init; }
     public bool PiiPreset { get; init; }
+
+    /// <summary>The Vietnamese names of what <see cref="PiiPreset"/> knows in English.</summary>
+    public bool PiiViPreset { get; init; }
+
     public IReadOnlyList<MaskingRule> Rules { get; init; } = [];
     public IReadOnlyList<string> Exclude { get; init; } = [];
+
+    /// <summary>Whether there is anything to mask by, enabled or not.</summary>
+    public bool HasRules => PiiPreset || PiiViPreset || Rules.Count > 0;
 }
 
 public sealed record MaskingRule(string Match, MaskingStrategy Strategy, int KeepFirst, int KeepLast);

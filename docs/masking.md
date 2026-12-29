@@ -2,12 +2,12 @@
 
 [← README](../README.md)
 
-Masking is off by default. This turns it on for the columns that the `pii` preset knows, and for those you name:
+Masking is off by default. This turns it on for the columns that the presets know, and for those you name:
 
 ```json
 "Masking": {
   "Enabled": true,
-  "Presets": ["pii"],
+  "Presets": ["pii", "pii-vi"],
   "HashSalt": "${MASKING_SALT}",
   "Rules": [
     { "Match": "dev.dbo.Customers.Notes", "Strategy": "full" },
@@ -21,9 +21,10 @@ Masking is off by default. This turns it on for the columns that the `pii` prese
 
 ## Which columns
 
-- **Rules:** `Match` is `source.schema.table.column`, where `*` stands for any text and case doesn't matter. The most specific rule wins, and a rule wins over the preset.
+- **Rules:** `Match` is `source.schema.table.column`, where `*` stands for any text and case doesn't matter. The most specific rule wins, and a rule wins over the presets.
 - **Preset `pii`:** goes by exact column names, ignoring `_`, `-`, spaces and case: `email`, `*_email`, `phone`, `*_phone`, `mobile`, `ssn`, `national_id`, `passport_number`, `tax_id`, `first_name`, `full_name`, `customer_name`, `date_of_birth`, `street_address`, `postal_code`, `ip_address`, `card_number` and a few more. An ending such as `*_email` or `*_phone` matches a whole final field — `work_email`, `workEmail`, `home_phone` — not any word that only ends in those letters, so `headphone` is left alone. It is short on purpose: `address` or `name` is not in it. Write rules for the rest.
-- **`Exclude`:** only takes away what the preset found.
+- **Preset `pii-vi`:** Vietnamese names, with or without marks and in any style (`HoTen`, `so_dien_thoai`, `Ngày sinh`, `DiaChiGiaoHang`, `soCCCD`): people's names, phone, e-mail, birth date, address, identity papers, tax and insurance numbers, licence plates, bank accounts and cards. A bare `Ten` is not in it, since a product has one too, nor is `LoaiCCCD` or `DiaChiId`, which only say something about such a value.
+- **`Exclude`:** only takes away what a preset found.
 
 `search_objects` marks the masked columns at `full` detail.
 
