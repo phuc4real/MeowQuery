@@ -13,10 +13,11 @@ using MeowQuery.Core.Tools;
 namespace MeowQuery.Core.Auditing;
 
 /// <summary>One finished call of a tool. What the client says of itself is for the log only.</summary>
+/// <param name="CallId">The client's own id of the call. Any text: one that isn't an id is logged as null.</param>
 /// <param name="Tool">Null when there is no tool of that name.</param>
 /// <param name="Sql">As the client sent it. Null when it sent none.</param>
 public sealed record AuditedCall(
-    DateTimeOffset Started, TimeSpan Duration, string CorrelationId, string? ClientName, string? ClientVersion, string? EndClient,
+    DateTimeOffset Started, TimeSpan Duration, string CorrelationId, string? ClientName, string? ClientVersion, string? EndClient, string? CallId,
     string Name, ToolDefinition? Tool, string? Sql, bool? Analyze, string? ErrorCode, CallStats? Stats);
 
 /// <summary>The audit log (FR-11): one JSON line per event, written by one writer behind a queue. It never holds up or fails a call:
@@ -25,6 +26,7 @@ public sealed class AuditLogger
 {
     /// <summary>For text that the client chooses.</summary>
     private const int MaxName = 100;
+    private const int MaxCallId = 128;
     private const int MaxMasked = 1_000;
     private static readonly TimeSpan WarnEvery = TimeSpan.FromMinutes(1);
     private static readonly string OsUser = $"{Environment.UserDomainName}\\{Environment.UserName}";
@@ -95,6 +97,7 @@ public sealed class AuditLogger
             json.WriteEndObject();
         }
         json.WriteString("endClient", Cut(call.EndClient));
+        json.WriteString("callId", IsCallId(call.CallId) ? call.CallId : null);
         json.WriteString("tool", Cut(call.Name));
         json.WriteString("source", call.Tool?.Source.Id);
         if (call.Tool is null) json.WriteNull("readOnly"); else json.WriteBoolean("readOnly", call.Tool.ReadOnly);
@@ -221,6 +224,9 @@ public sealed class AuditLogger
         var builder = new DbConnectionStringBuilder { ConnectionString = connectionString };
         return new[] { "User ID", "UserID", "UID", "User", "User Name", "Username" }.Select(k => builder.TryGetValue(k, out var value) ? value as string : null).FirstOrDefault(v => v is not null);
     }
+
+    /// <summary>Never cut: nothing can be found by part of an id.</summary>
+    private static bool IsCallId(string? text) => text is { Length: > 0 and <= MaxCallId } && text.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
     private static string? Cut(string? text) => text is null || text.Length <= MaxName ? text : text[..(char.IsHighSurrogate(text[MaxName - 1]) ? MaxName - 1 : MaxName)];
 }

@@ -33,7 +33,7 @@ Passwords come from `${VAR}`. They are replaced by `***` in MeowQuery's messages
 
 On by default. One JSON line for each tool call, refused and failed ones included, and for each start, stop and wrong config. It has:
 
-- when, which client, tool and source;
+- when, which client, tool and source, and the client's own id of the call if it sends one (Claude Code does);
 - the SQL and its hash;
 - the outcome, how many rows, which columns were masked, how long it took.
 

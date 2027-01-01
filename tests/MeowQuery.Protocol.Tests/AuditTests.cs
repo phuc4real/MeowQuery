@@ -25,8 +25,8 @@ public sealed class AuditTests
     public async Task Each_call_is_one_event()
     {
         using var server = await StartAsync(["--readonly"]);
-        await server.AskAsync(Call(11, "execute_sql", """{"sql":"SELECT 'S3cret-Value'"}""", ""","_meta":{"meowhub/client":"claude-code"}"""));
-        await server.AskAsync(Call(12, "execute_sql", """{"sql":"DELETE FROM t"}"""));
+        await server.AskAsync(Call(11, "execute_sql", """{"sql":"SELECT 'S3cret-Value'"}""", ""","_meta":{"meowhub/client":"claude-code","claudecode/toolUseId":"toolu_01K2Y4WT8LXCepwj22JxUYzb"}"""));
+        await server.AskAsync(Call(12, "execute_sql", """{"sql":"DELETE FROM t"}""", ""","_meta":{"claudecode/toolUseId":"toolu_2"}"""));
         await server.AskAsync(Call(13, "explain_sql", """{"sql":"SELECT 1","analyze":true}"""));
         await server.AskAsync(Call(14, "execute_sql", """{"sql":5}""", ""","_meta":{"meowhub/client":{"a":1}}"""));
         await server.AskAsync(Call(15, "nope", "{}"));
@@ -39,11 +39,31 @@ public sealed class AuditTests
         Assert.Equal(["11", "12", "13", "14", "15"], calls.Select(c => (string)c["correlationId"]!));
         Assert.Equal(["error:SOURCE_UNAVAILABLE", "blocked:READONLY_VIOLATION", "blocked:READONLY_VIOLATION", "error:VALIDATION_ERROR", "error:VALIDATION_ERROR"], calls.Select(c => (string)c["outcome"]!));
         Assert.Equal(["claude-code", null, null, null, null], calls.Select(c => (string?)c["endClient"]));
+        Assert.Equal(["toolu_01K2Y4WT8LXCepwj22JxUYzb", "toolu_2", null, null, null], calls.Select(c => (string?)c["callId"]));
         Assert.Equal([null, null, true, null, null], calls.Select(c => (bool?)c["analyze"]));
         Assert.Equal("test", (string?)calls[0]["clientInfo"]!["name"]);
         Assert.Equal("pg:u", (string?)calls[0]["dbPrincipal"]);
         Assert.DoesNotContain("S3cret-Value", server.Audit());
         Assert.DoesNotContain("DELETE FROM", stderr);
+    }
+
+    /// <summary>The call is answered as without the id, and its event is there.</summary>
+    [Theory]
+    [InlineData("5")]
+    [InlineData("null")]
+    [InlineData("\"\"")]
+    [InlineData("""{"a":1}""")]
+    [InlineData("""["toolu_1"]""")]
+    [InlineData("\"toolu 1\"")]
+    [InlineData("\"toolu_1\",\"claudecode/toolUseId\":5")]
+    public async Task A_strange_call_id_costs_neither_the_call_nor_its_event(string id)
+    {
+        using var server = await StartAsync(["--readonly"]);
+        Assert.Contains("READONLY_VIOLATION", await server.AskAsync(Call(41, "execute_sql", """{"sql":"DELETE FROM t"}""", $$""","_meta":{"claudecode/toolUseId":{{id}}}""")));
+        Assert.Equal(0, (await server.CloseAsync()).Code);
+        var call = Assert.Single(Events(server), e => (string?)e["eventType"] == "tool_call");
+        Assert.True(call.AsObject().ContainsKey("callId"));
+        Assert.Null(call["callId"]);
     }
 
     /// <summary>The event is written behind the answer, so a kill may still cost the one being written (FR-11.3). It never waits for a

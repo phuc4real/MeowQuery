@@ -60,7 +60,7 @@ internal static class McpHost
 
                 void Audit(string? code, CallStats? stats) => audit?.ToolCall(new AuditedCall(
                     started, Stopwatch.GetElapsedTime(watch), context.JsonRpcRequest.Id.ToString(), context.Server.ClientInfo?.Name, context.Server.ClientInfo?.Version,
-                    EndClient(context.Params?.Meta), name, tool, Text(arguments, "sql"),
+                    EndClient(context.Params?.Meta), CallId(context.Params?.Meta), name, tool, Text(arguments, "sql"),
                     tool?.Kind == ToolKind.ExplainSql ? arguments.TryGetValue("analyze", out var analyze) && analyze.ValueKind == JsonValueKind.True : null, code, stats));
             });
 
@@ -115,15 +115,20 @@ internal static class McpHost
     }
 
     /// <summary>The client behind a gateway such as MeowHub, as that client names itself (FR-12.1).</summary>
-    private static string? EndClient(JsonObject? meta)
+    private static string? EndClient(JsonObject? meta) => Text(meta, "meowhub/client");
+
+    /// <summary>The id of the call in Claude Code's transcript. A gateway passes it on under the same key (FR-12.1).</summary>
+    private static string? CallId(JsonObject? meta) => Text(meta, "claudecode/toolUseId");
+
+    private static string? Text(JsonObject? meta, string key)
     {
         try
         {
-            return meta?["meowhub/client"] is JsonValue value && value.TryGetValue<string>(out var name) ? name : null;
+            return meta?[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
         }
-        catch (InvalidOperationException)
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException)
         {
-            return null; // Half a surrogate pair.
+            return null; // Half a surrogate pair, or a key that is there twice.
         }
     }
 

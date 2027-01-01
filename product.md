@@ -9,7 +9,7 @@
 | Transport | stdio (local only) |
 | License | MIT |
 | Status | **v1.2 released** (1.2.0) |
-| Date | 2026-12-21, last changed 2026-12-29 |
+| Date | 2026-12-21, last changed 2027-01-01 |
 
 **Revision history**
 | Version | Change |
@@ -38,6 +38,7 @@
 | v1.1.1 | **D-28:** strict masking is excepted from the 10% latency limit, on all three engines (FR-10 AC). Measured again first, with the same outcome |
 | v1.1.2 | **Security audit of 1.1.0 and hardening (software release 1.1.1, 2026-12-26).** A review found strict masking (FR-10.5) could be bypassed on all three engines, including through a read-only tool; all of it is now refused, with the known-good SQL near each case still running. **Decision:** a remote PostgreSQL source with no `SslMode` set now requires TLS, where 1.1.0 would accept plaintext (FR-1.2). No requirement changed; the fixes bring the build in line with FR-10.5 as written. Findings are in `backlog.md` |
 | v1.2.0 | **Software release 1.2.0 (D-29)**, after a look at another MCP server (PeterGuard): preset `pii-vi` for Vietnamese column names (FR-10.2); the agent is told what is masked, by `masked` in a result (FR-9.1) and a sentence in the description (FR-2.6); `redact-literals`, now the default (FR-11.2); `--validate` warns about a login that may write behind read-only tools (FR-5.4, R-1) |
+| v1.2.1 | The audit log records the client's id of the call as `callId` (FR-11.2, FR-12.1), so that MeowHub can find the Claude Code session behind it. Not released yet |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -802,6 +803,7 @@ Precedence: rules, then `pii`, then `pii-vi`. Database classification (FR-10.6, 
   "dbPrincipal": "sql:app_reader",
   "clientInfo": { "name": "MeowHub", "version": "0.2.0" },
   "endClient": "claude-code",
+  "callId": "toolu_01K2Y4WT8LXCepwj22JxUYzb",
   "tool": "execute_sql_dev_sql",
   "source": "dev_sql",
   "readOnly": false,
@@ -825,6 +827,7 @@ Precedence: rules, then `pii`, then `pii-vi`. Database classification (FR-10.6, 
 - `correlationId` is the MCP request id.
 - `clientInfo` comes from MCP `initialize`. Behind a gateway it is the gateway's client, not the end client. Under MeowHub it is always `MeowHub <version>` **[Fact]**.
 - `endClient` is the client behind the gateway, from the request's `_meta` key `meowhub/client` (FR-12.1), cut at 100 characters; `null` when absent. It is what that client says of itself: for the log only, never for access.
+- `callId` is the client's own id of the call, from the request's `_meta` key `claudecode/toolUseId`, directly or through a gateway (FR-12.1). It is the id of the call in Claude Code's transcript, so MeowHub can find the session that made the call. Only 1 to 128 ASCII letters, digits, `_` and `-` are taken; anything else, or none, is `null`. It is never cut, since part of an id finds nothing. Like `endClient`, it is for the log only, never for access.
 - `SqlText` modes:
   - `redact-literals` (default since 1.2.0; before, `full` was): strings become `'?'`, numbers `?`, comments are left out. Text in double quotes is a name to the lexer and stays. SQL that can't be read is stored as its hash only.
   - `full`: as it was sent, and a value that the agent writes in it is too.
@@ -873,7 +876,7 @@ Source: the MeowHub repo at commit `72a99a7` (2026-12-23; v0.3.0, M8 done, M9 un
 | Names | Tool names are normalized: characters outside `[A-Za-z0-9_-]` become `_`, `__` is collapsed (it separates server and tool), and `_`/`-` are trimmed from the ends. Claude Code sees `mcp__<server>__<tool>`, at most 64 characters. A longer tool name is **cut and given a 6-character hash suffix**, not refused. A MeowHub server name is at most 12 characters, which leaves 45 characters for the tool name |
 | Logs | stderr goes to a per-server log (1 MB, one rotation, lines cut at 4,000 characters after masking) with vault secrets masked |
 | Secret masking in results | Every `secretEnv` value, **of any length**, is replaced by `••••` in each result's text, also in its base64 form, and as a URL, JSON or HTML may escape either. An import from Claude Code ticks only likely secrets, by name (`PASSWORD`, `TOKEN`, `KEY`…) or value (a password in a URL or connection string, a long random key); the user can change each tick (M4b D7, changed 2026-12-22). If one is put in the vault anyway, a short or common value (a user name, port or database name) therefore changes query data and SQL text in results, and can break the JSON |
-| Client identity | `clientInfo.name` is always `MeowHub`, with MeowHub's version. The end client's name (Claude Code, the Playground) goes in each call's `_meta` as `meowhub/client` |
+| Client identity | `clientInfo.name` is always `MeowHub`, with MeowHub's version. The end client's name (Claude Code, the Playground) goes in each call's `_meta` as `meowhub/client`. Claude Code's own id of the call is passed on as it came, under `claudecode/toolUseId`, since MeowHub's commit `2d9ebc8` (2027-01-01, in no release yet). Claude Code sends that key with each call (measured on 2.1.358) |
 | Protocol | MCP C# SDK 2.4.1 client. Negotiates `2026-07-28` with SDK servers |
 | Coming in M12 / M10 (not built) | **M12** (was M8 until 2026-12-22): one Omni entry (`/mcp`) becomes the default. Claude Code then sees 4 meta-tools, finds tools by FTS5 search over name and description, and the 64-character limit no longer applies. Every tool also gets a `_fields` projection argument (paths such as `items[].id`), and MeowHub's cap message points to it; it can be turned off per server or tool (MC-21, which names MeowQuery). **M10:** code mode sees only read-only tools by default, and `tools/list_changed` is pushed to clients |
 

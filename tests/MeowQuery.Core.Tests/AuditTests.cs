@@ -30,8 +30,8 @@ public sealed class AuditTests(ITestOutputHelper output) : IDisposable
 
     private static ToolDefinition Tool(ToolKind kind = ToolKind.ExecuteSql, bool readOnly = false) => new(ToolRegistry.BaseName(kind), kind, "", default, new ToolHints(readOnly, null, null), Source, readOnly, 400);
 
-    private static AuditedCall Call(string? sql = "SELECT 1", string? code = null, CallStats? stats = null, ToolDefinition? tool = null, string? endClient = null) =>
-        new(Noon, TimeSpan.FromMilliseconds(42.7), "17", "MeowHub", "0.2.0", endClient, tool?.Name ?? "nope", tool, sql, null, code, stats);
+    private static AuditedCall Call(string? sql = "SELECT 1", string? code = null, CallStats? stats = null, ToolDefinition? tool = null, string? endClient = null, string? callId = null) =>
+        new(Noon, TimeSpan.FromMilliseconds(42.7), "17", "MeowHub", "0.2.0", endClient, callId, tool?.Name ?? "nope", tool, sql, null, code, stats);
 
     private AuditLogger Logger(AuditSqlText text = AuditSqlText.Full, string? directory = null, int capacity = 10_000) =>
         AuditLogger.For(new AuditConfig(true, directory ?? _directory, AuditRolling.None, 100, 30, text), "1.0.0", new Redactor([Source]), w => { lock (_warnings) _warnings.Add(w); }, capacity)!;
@@ -104,15 +104,15 @@ public sealed class AuditTests(ITestOutputHelper output) : IDisposable
     public async Task An_event_has_the_fields_of_the_requirements()
     {
         var logger = Logger();
-        logger.ToolCall(Call("SELECT 'một', 'S3cret-Value'", null, new CallStats(1, null, true, ["dbo.Customers.Email"]), Tool(), new string('c', 150)));
+        logger.ToolCall(Call("SELECT 'một', 'S3cret-Value'", null, new CallStats(1, null, true, ["dbo.Customers.Email"]), Tool(), new string('c', 150), "toolu_01K2Y4WT8LXCepwj22JxUYzb"));
         var line = (await EventsAsync(logger))[0].GetRawText();
         var json = JsonDocument.Parse(line).RootElement;
-        Assert.Equal(["timestamp", "eventId", "eventType", "principal", "correlationId", "dbPrincipal", "clientInfo", "endClient", "tool", "source", "readOnly", "analyze",
+        Assert.Equal(["timestamp", "eventId", "eventType", "principal", "correlationId", "dbPrincipal", "clientInfo", "endClient", "callId", "tool", "source", "readOnly", "analyze",
             "statementHash", "sqlText", "outcome", "rowsReturned", "rowsAffected", "truncated", "maskedColumns", "durationMs", "serverVersion"], json.EnumerateObject().Select(p => p.Name));
         Assert.StartsWith("""{"timestamp":"2026-12-21T12:00:00.000Z",""", line);
         var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("SELECT 'một', 'S3cret-Value'")));
         Assert.EndsWith($$"""
-            "correlationId":"17","dbPrincipal":"sql:app_reader","clientInfo":{"name":"MeowHub","version":"0.2.0"},"endClient":"{{new string('c', 100)}}","tool":"execute_sql","source":"dev_sql","readOnly":false,"analyze":null,"statementHash":"sha256:{{hash}}","sqlText":"SELECT 'một', '***'","outcome":"success","rowsReturned":1,"rowsAffected":null,"truncated":true,"maskedColumns":["dbo.Customers.Email"],"durationMs":42,"serverVersion":"1.0.0"}
+            "correlationId":"17","dbPrincipal":"sql:app_reader","clientInfo":{"name":"MeowHub","version":"0.2.0"},"endClient":"{{new string('c', 100)}}","callId":"toolu_01K2Y4WT8LXCepwj22JxUYzb","tool":"execute_sql","source":"dev_sql","readOnly":false,"analyze":null,"statementHash":"sha256:{{hash}}","sqlText":"SELECT 'một', '***'","outcome":"success","rowsReturned":1,"rowsAffected":null,"truncated":true,"maskedColumns":["dbo.Customers.Email"],"durationMs":42,"serverVersion":"1.0.0"}
             """, line);
         Assert.StartsWith("os:", json.GetProperty("principal").GetString());
     }
@@ -151,6 +151,25 @@ public sealed class AuditTests(ITestOutputHelper output) : IDisposable
         Assert.StartsWith("sha256:", events[1].GetProperty("statementHash").GetString());
         Assert.Equal(JsonValueKind.Null, events[5].GetProperty("source").ValueKind);
         Assert.Equal(8, events.Select(e => e.GetProperty("eventId").GetString()).Distinct().Count());
+        Assert.Empty(_warnings);
+    }
+
+    public static TheoryData<string?, bool> CallIds => new()
+    {
+        { "toolu_01K2Y4WT8LXCepwj22JxUYzb", true }, { "a", true }, { "-_9Z", true }, { new string('x', 128), true },
+        { null, false }, { "", false }, { new string('x', 129), false }, { "a b", false }, { "a.b", false }, { "a\n", false }, { "é", false }, { "\u0663", false }, { "\ud800", false },
+    };
+
+    [Theory]
+    [MemberData(nameof(CallIds), DisableDiscoveryEnumeration = true)]
+    public async Task A_call_id_is_logged_whole_or_not_at_all(string? id, bool logged)
+    {
+        var logger = Logger();
+        string?[] codes = [null, ErrorCodes.Execution, ErrorCodes.ReadOnlyViolation];
+        foreach (var code in codes) logger.ToolCall(Call(code: code, tool: Tool(), callId: id));
+        var events = await EventsAsync(logger);
+        Assert.Equal(["success", "error:EXECUTION_ERROR", "blocked:READONLY_VIOLATION"], events.Select(e => e.GetProperty("outcome").GetString()));
+        Assert.All(events, e => Assert.Equal(logged ? id : null, e.GetProperty("callId").GetString()));
         Assert.Empty(_warnings);
     }
 
