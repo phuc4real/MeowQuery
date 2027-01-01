@@ -8,7 +8,7 @@
 | Databases | SQL Server, PostgreSQL, SQLite |
 | Transport | stdio (local only) |
 | License | MIT |
-| Status | **v1.2 released** (1.2.0) |
+| Status | **v1.2 released** (1.2.0), 1.2.1 ready |
 | Date | 2026-12-21, last changed 2027-01-01 |
 
 **Revision history**
@@ -38,7 +38,7 @@
 | v1.1.1 | **D-28:** strict masking is excepted from the 10% latency limit, on all three engines (FR-10 AC). Measured again first, with the same outcome |
 | v1.1.2 | **Security audit of 1.1.0 and hardening (software release 1.1.1, 2026-12-26).** A review found strict masking (FR-10.5) could be bypassed on all three engines, including through a read-only tool; all of it is now refused, with the known-good SQL near each case still running. **Decision:** a remote PostgreSQL source with no `SslMode` set now requires TLS, where 1.1.0 would accept plaintext (FR-1.2). No requirement changed; the fixes bring the build in line with FR-10.5 as written. Findings are in `backlog.md` |
 | v1.2.0 | **Software release 1.2.0 (D-29)**, after a look at another MCP server (PeterGuard): preset `pii-vi` for Vietnamese column names (FR-10.2); the agent is told what is masked, by `masked` in a result (FR-9.1) and a sentence in the description (FR-2.6); `redact-literals`, now the default (FR-11.2); `--validate` warns about a login that may write behind read-only tools (FR-5.4, R-1) |
-| v1.2.1 | The audit log records the client's id of the call as `callId` (FR-11.2, FR-12.1), so that MeowHub can find the Claude Code session behind it. Not released yet |
+| v1.2.1 | **Software release 1.2.1.** The audit log records the client's id of the call as `callId` (FR-11.2, FR-12.1), so that MeowHub can find the Claude Code session behind it |
 
 > **How to read this document**
 > - **[Fact]** marks what we observed in the reference projects' public README and docs. These claims were not verified against their source code.
@@ -1097,6 +1097,7 @@ Coding agent ──stdio──► MCP server (ModelContextProtocol SDK)
 | **v1.0 Personal** | §5.1: M1–M3 released as 1.0.0, M4 and M5 as 1.0.2. **Done** |
 | **v1.1 Governance** | §5.2: strict masking, error redaction, `GO` separator, Entra ID. **Released** (1.1.0, 2026-12-24); strict masking hardened after a security audit in **1.1.1** (2026-12-26), which had no release of its own and came with 1.2.0 |
 | **1.2.0** | Preset `pii-vi`, `masked` in results, `redact-literals`, a warning of `--validate` about logins that may write (D-29). **Released** (2026-12-29) |
+| **1.2.1** | `callId` in the audit log (FR-11.2) |
 | **Later (on demand)** | Custom tools, DB classification, audit extensions, `health_check`, SSH tunnel, hot reload, OpenTelemetry, Docker image, NTLM on Linux/macOS, HTTP transport + auth, more engines |
 
 ---

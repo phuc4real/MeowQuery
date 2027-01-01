@@ -99,3 +99,5 @@ dotnet tool update -g MeowQuery --version <version> --source <folder>
 - The audit log no longer has the values in the SQL. `"SqlText": "full"` brings them back.
 - With masking on, the description of `execute_sql` says so, and MeowHub holds that change until you approve it.
 - `--validate` may show a new warning, about a login that may write. The exit code is as before.
+
+**Updating to 1.2.1:** each call in the audit log has a new field, `callId`, after `endClient`. The other fields are as before, and no config change is needed.

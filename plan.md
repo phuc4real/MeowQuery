@@ -381,6 +381,17 @@ From a look at another MCP server (PeterGuard), whose ideas were compared with M
 - **Not tested:** 1.2.0 through MeowHub.
 - [x] **Release** (2026-12-29): tag `v1.2.0` on `914b8a7`, CI green, GitHub release with the tool package.
 
+## 1.2.1: which session made a call
+
+Asked for by the owner, for MeowHub's Audit log. Built 2027-01-01.
+
+- [x] `callId` in the `tool_call` event, from `_meta["claudecode/toolUseId"]` (FR-11.2, FR-12.1). **Found by its test:** a `_meta` with the same key twice cost the call its answer and its event, although the SQL had run. Reading `endClient` already had this fault; fixed.
+- **Known limit:** half a surrogate pair anywhere in `_meta` makes the MCP SDK refuse the request before MeowQuery sees it, so the SQL doesn't run and there is no event.
+- **Review:** a code review and a security review of the change found nothing to fix.
+- **Tests** on Windows, Release build: Core 1,701, integration 353 (8 more only by hand), protocol 49. No package with a known vulnerability, all licenses allowed. The package was installed into a folder of its own and called with `--demo`.
+- **Through MeowHub**, by its own session: the change was tried on 1.1.1 (before the rebase) behind a Debug build of MeowHub `2d9ebc8`, with Claude Code on SQLite. All 3 calls had the right `callId`. **Not tested:** 1.2.1 itself through MeowHub.
+- [ ] **Release:** push `main`, CI green, tag `v1.2.1`, GitHub release with the tool package.
+
 ## Requirement map
 
 | PRD | Slice |
